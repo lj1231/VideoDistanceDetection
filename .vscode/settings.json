@@ -1,0 +1,12 @@
+{
+    "files.associations": {
+        "video_common.h": "c",
+        "pixfmt.h": "c",
+        "opt.h": "c",
+        "video_capture.h": "c",
+        "functional": "c",
+        "video_encoder.h": "c",
+        "video_config.h": "c",
+        "imgutils.h": "c"
+    }
+}

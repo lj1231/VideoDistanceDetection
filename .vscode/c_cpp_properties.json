@@ -1,0 +1,23 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "/usr/include/x86_64-linux-gnu",
+                "/usr/include/x86_64-linux-gnu/libavcodec",
+                "/usr/include/x86_64-linux-gnu/libavresample",
+                "/usr/include/x86_64-linux-gnu/libavdevice",
+                "/usr/include/x86_64-linux-gnu/libavformat",
+                "/usr/include/x86_64-linux-gnu/libavutil",
+                "${workspaceFolder}/include"
+            ],
+            "defines": [],
+            "compilerPath": "/home/sq/100ask_imx6ull-sdk/ToolChain/arm-buildroot-linux-gnueabihf_sdk-buildroot/bin/clang",
+            "cStandard": "c17",
+            "cppStandard": "c++14",
+            "intelliSenseMode": "linux-clang-arm"
+        }
+    ],
+    "version": 4
+}
