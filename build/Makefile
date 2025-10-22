@@ -6,8 +6,12 @@ CFLAGS += -Wall -I ../include  -I /usr/include/x86_64-linux-gnu/libavutil # 头�
 LDFLAGS += -L /lib  -lpthread  -lavformat -lavcodec -lavutil -lavdevice -lswscale -lpthread -lm # -L 制定库路径, -l 指定库名
 
 # 源文件和目标文件
-SRCS = ../src/main.c ../src/video_capture.c ../src/video_common.c ../src/video_config.c ../src/video_encoder.c ../src/format_converter.o
-OBJS = ../build/main.o ../build/video_capture.o ../build/video_common.o ../build/video_config.o ../build/video_encoder.o ../build/format_converter.o
+SRCS = ../src/main.c ../src/video_capture.c ../src/video_common.c \
+	   ../src/video_config.c ../src/video_encoder.c ../src/format_converter.c \
+	   ../src/stream_publisher.c
+OBJS = ../build/main.o ../build/video_capture.o ../build/video_common.o \
+       ../build/video_config.o ../build/video_encoder.o ../build/format_converter.o \
+	   ../build/stream_publisher.o
 
 # 编译目标
 TARGET = test
@@ -37,6 +41,9 @@ ${TARGET}:${OBJS}
 
 ../build/format_converter.o:
 	${CC} ${CFLAGS} ${LDFLAGS} -c ../src/format_converter.c  -o $@
+
+../build/stream_publisher.o:
+	${CC} ${CFLAGS} ${LDFLAGS} -c ../src/stream_publisher.c  -o $@
 
 clean:
 	rm ../build/*.o ${TARGER} -rf
