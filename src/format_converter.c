@@ -82,6 +82,7 @@ VideoResult format_converter_convert(FormatConverter* converter,
     output_frame->width = converter->dst_width;
     output_frame->height = converter->dst_height;
     output_frame->pts = src_frame->pts;
+    output_frame->pkt_dts = src_frame->pkt_dts;
     
     // 分配帧缓冲区
     int ret = av_frame_get_buffer(output_frame, 0);

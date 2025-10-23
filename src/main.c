@@ -101,7 +101,10 @@ int main(int argc, char **argv)
     converter = format_converter_create(1280, 720, AV_PIX_FMT_YUYV422, 1280, 720, AV_PIX_FMT_YUV420P);
 
     // start stream
-    int frame_count = 0;
+    static int frame_count = 0;
+    AVRational timebase = {1, 90000}; // 90kHz时间基
+    int fps = 30;                     // 您的帧率
+
     while (g_running)
     {
         AVFrame *frame = NULL;
@@ -110,6 +113,7 @@ int main(int argc, char **argv)
         ret = video_capture_read_frame(capture, &frame);
         if (ret == VIDEO_SUCCESS && frame)
         {
+            printf("CAPTURE - PTS: %lld, DTS: %lld\n", frame->pts, frame->pkt_dts);
             ret = format_converter_convert(converter, frame, &converted_frame);
             if (ret != VIDEO_SUCCESS)
             {
@@ -119,28 +123,32 @@ int main(int argc, char **argv)
                 continue;
             }
 
+            converted_frame->pts = frame_count * timebase.den / fps;
+            converted_frame->pkt_dts = converted_frame->pts;
+            printf("CONVERTED - PTS: %lld, DTS: %lld\n", converted_frame->pts, converted_frame->pkt_dts);
+
             AVPacket **packets = NULL;
             int packet_count = 0;
 
             ret = video_encoder_encode_frame(encoder, converted_frame, &packets, &packet_count);
             if (ret == VIDEO_SUCCESS && packet_count > 0)
             {
-                // ret = stream_publisher_write_packets(publisher, packets, packet_count);
-                ret= stream_publisher_write_packet(publisher, packets[0]);
-                printf("ret: %d\n", ret);
-
-                video_encoder_free_packets(packets, packet_count);
-                if (ret == VIDEO_SUCCESS)
+                for (int i = 0; i < packet_count; i++)
                 {
-                    printf("Frames processed ok\n");
+                    printf("ENCODED PACKET %d - PTS: %lld, DTS: %lld\n",
+                           i, packets[i]->pts, packets[i]->dts);
                 }
+
+                ret = stream_publisher_write_packets(publisher, packets, packet_count);
+                // ret = stream_publisher_write_packet(publisher, packets[0]);
+                video_encoder_free_packets(packets, packet_count);
             }
             av_frame_free(&frame);
 
             frame_count++;
             if (frame_count % 10 == 0)
             {
-                printf("Frames processed: %d\n", frame_count);
+                // printf("Frames processed: %d\n", frame_count);
                 // char path[256];
                 // sprintf(path, "../image/%d.%s", frame_count, "jpg");
                 // avframe_to_png(frame, path);

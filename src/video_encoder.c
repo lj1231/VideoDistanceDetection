@@ -81,11 +81,16 @@ int video_encoder_open(VideoEncoderContext *ctx)
     ctx->codec_ctx->width = ctx->config.width;
     ctx->codec_ctx->height = ctx->config.height;
     ctx->codec_ctx->pix_fmt = ctx->config.pixel_format;
-    ctx->codec_ctx->time_base = (AVRational){1, ctx->config.frame_rate};
+    // ctx->codec_ctx->time_base = (AVRational){1, ctx->config.frame_rate};
+    ctx->codec_ctx->time_base = (AVRational){1, 90000};
     ctx->codec_ctx->framerate = (AVRational){ctx->config.frame_rate, 1};
     ctx->codec_ctx->bit_rate = ctx->config.bit_rate;
     ctx->codec_ctx->gop_size = ctx->config.gop_size;
     ctx->codec_ctx->max_b_frames = ctx->config.max_b_frames;
+
+    // 强制编码器使用输入帧的时间戳
+    // ctx->codec_ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+
 
     if (codec->id == AV_CODEC_ID_H264)
     {

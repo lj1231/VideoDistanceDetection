@@ -26,8 +26,8 @@ VideoEncoderConfig video_encoder_config_default(void)
     config.height = 720;
     config.bit_rate = 400000;
     config.frame_rate = 30;
-    config.gop_size = 12;
-    config.max_b_frames = 2;
+    config.gop_size = 30;
+    config.max_b_frames = 0;
     strcpy(config.preset, "slow");
     strcpy(config.tune, "zerolatency");
     config.pixel_format = AV_PIX_FMT_YUV420P;
