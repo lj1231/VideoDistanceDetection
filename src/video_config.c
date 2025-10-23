@@ -39,7 +39,7 @@ StreamPublisherConfig publisher_config_default(void)
 {
     StreamPublisherConfig config = {0};
 
-    strcpy(config.output_url, "rtmp://localhost/live/stream");
+    strcpy(config.output_url, "rtmp://localhost:1935/live/camera");
     strcpy(config.format, "flv");
 
     config.timeout = 30000;

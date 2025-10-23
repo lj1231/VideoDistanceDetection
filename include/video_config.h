@@ -34,7 +34,7 @@ typedef struct
 //
 typedef struct
 {
-    char output_url[256];
+    char output_url[512];
     char format[64];
     int timeout;
     int buffer_size;

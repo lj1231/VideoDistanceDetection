@@ -184,6 +184,51 @@ VideoResult stream_publisher_connect(StreamPublisherContext *ctx)
     return VIDEO_SUCCESS;
 }
 
+// static VideoResult open_output_url(StreamPublisherContext *ctx)
+// {
+//     if (!ctx)
+//     {
+//         return VIDEO_ERROR_INVALID_PARAM;
+//     }
+
+//     // 检查是否需要打开文件（非文件输出不需要）
+//     if (!(ctx->format_ctx->oformat->flags & AVFMT_NOFILE))
+//     {
+//         AVDictionary *options = NULL;
+
+//         // 设置超时选项
+//         if (ctx->config.timeout > 0)
+//         {
+//             char timeout_str[32];
+//             snprintf(timeout_str, sizeof(timeout_str), "%d", ctx->config.timeout);
+//             av_dict_set(&options, "timeout", timeout_str, 0);
+//             av_dict_set(&options, "rw_timeout", timeout_str, 0);
+//         }
+
+//         // 设置缓冲区大小
+//         if (ctx->config.buffer_size > 0)
+//         {
+//             char buffer_size_str[32];
+//             snprintf(buffer_size_str, sizeof(buffer_size_str), "%d", ctx->config.buffer_size);
+//             av_dict_set(&options, "buffer_size", buffer_size_str, 0);
+//         }
+
+//         int ret = avio_open2(&ctx->format_ctx->pb, ctx->config.output_url,
+//                              AVIO_FLAG_WRITE, NULL, &options);
+//         av_dict_free(&options);
+
+//         if (ret < 0)
+//         {
+//             video_log(LOG_LEVEL_ERROR, "Cannot open output URL: %s, error: %d",
+//                       ctx->config.output_url, ret);
+//             return VIDEO_ERROR_OPEN_FAILED;
+//         }
+//     }
+
+//     return VIDEO_SUCCESS;
+// }
+
+
 static VideoResult open_output_url(StreamPublisherContext *ctx)
 {
     if (!ctx)
@@ -195,38 +240,56 @@ static VideoResult open_output_url(StreamPublisherContext *ctx)
     if (!(ctx->format_ctx->oformat->flags & AVFMT_NOFILE))
     {
         AVDictionary *options = NULL;
+        
+        video_log(LOG_LEVEL_INFO, "Opening output URL: %s, format: %s", 
+                  ctx->config.output_url, ctx->format_ctx->oformat->name);
 
-        // 设置超时选项
-        if (ctx->config.timeout > 0)
-        {
-            char timeout_str[32];
-            snprintf(timeout_str, sizeof(timeout_str), "%d", ctx->config.timeout);
-            av_dict_set(&options, "timeout", timeout_str, 0);
-            av_dict_set(&options, "rw_timeout", timeout_str, 0);
-        }
-
-        // 设置缓冲区大小
-        if (ctx->config.buffer_size > 0)
-        {
-            char buffer_size_str[32];
-            snprintf(buffer_size_str, sizeof(buffer_size_str), "%d", ctx->config.buffer_size);
-            av_dict_set(&options, "buffer_size", buffer_size_str, 0);
-        }
-
+        // 先尝试不使用任何选项
         int ret = avio_open2(&ctx->format_ctx->pb, ctx->config.output_url,
-                             AVIO_FLAG_WRITE, NULL, &options);
+                           AVIO_FLAG_WRITE, NULL, &options);
+        
+        // 如果失败，尝试使用选项
+        if (ret < 0)
+        {
+            video_log(LOG_LEVEL_WARN, "First open attempt failed: %s, trying with options", 
+                      av_err2str(ret));
+            
+            // 设置超时选项
+            if (ctx->config.timeout > 0)
+            {
+                char timeout_str[32];
+                snprintf(timeout_str, sizeof(timeout_str), "%d", ctx->config.timeout);
+                av_dict_set(&options, "timeout", timeout_str, 0);
+                av_dict_set(&options, "rw_timeout", timeout_str, 0);
+            }
+
+            // 设置缓冲区大小
+            if (ctx->config.buffer_size > 0)
+            {
+                char buffer_size_str[32];
+                snprintf(buffer_size_str, sizeof(buffer_size_str), "%d", ctx->config.buffer_size);
+                av_dict_set(&options, "buffer_size", buffer_size_str, 0);
+            }
+
+            ret = avio_open2(&ctx->format_ctx->pb, ctx->config.output_url,
+                           AVIO_FLAG_WRITE, NULL, &options);
+        }
+        
         av_dict_free(&options);
 
         if (ret < 0)
         {
-            video_log(LOG_LEVEL_ERROR, "Cannot open output URL: %s, error: %d",
-                      ctx->config.output_url, ret);
+            video_log(LOG_LEVEL_ERROR, "Cannot open output URL: %s, error: %s",
+                      ctx->config.output_url, av_err2str(ret));
             return VIDEO_ERROR_OPEN_FAILED;
         }
+        
+        video_log(LOG_LEVEL_INFO, "Successfully opened output URL");
     }
 
     return VIDEO_SUCCESS;
 }
+
 
 // 断开连接
 VideoResult stream_publisher_disconnect(StreamPublisherContext *ctx)
@@ -308,63 +371,141 @@ VideoResult stream_publisher_write_header(StreamPublisherContext *ctx)
     return VIDEO_SUCCESS;
 }
 
-VideoResult stream_publisher_write_packet(StreamPublisherContext *ctx, AVPacket *packet)
-{
-    if (!ctx || !packet)
-    {
+// VideoResult stream_publisher_write_packet(StreamPublisherContext *ctx, AVPacket *packet)
+// {
+//     if (!ctx || !packet)
+//     {
+//         return VIDEO_ERROR_INVALID_PARAM;
+//     }
+
+//     if (ctx->state != PUBLISHER_STATE_CONNECTED)
+//     {
+//         return VIDEO_ERROR_IO_FAILED;
+//     }
+
+//     if (!ctx->header_written)
+//     {
+//         video_log(LOG_LEVEL_ERROR, "Stream header not written yet");
+//         return VIDEO_ERROR_IO_FAILED;
+//     }
+
+//     // 设置起始时间戳
+//     if (ctx->start_pts == AV_NOPTS_VALUE)
+//     {
+//         ctx->start_pts = packet->pts;
+//     }
+
+//     // 重新计算时间戳（从0开始）
+//     if (packet->pts != AV_NOPTS_VALUE)
+//     {
+//         packet->pts -= ctx->start_pts;
+//     }
+//     if (packet->dts != AV_NOPTS_VALUE)
+//     {
+//         packet->dts -= ctx->start_pts;
+//     }
+
+//     // 重新缩放时间戳
+//     av_packet_rescale_ts(packet, ctx->input_timebase, ctx->video_stream->time_base);
+
+//     // 设置流索引
+//     packet->stream_index = ctx->video_stream->index;
+
+//     // 写入包
+//     int ret = av_interleaved_write_frame(ctx->format_ctx, packet);
+//     if (ret < 0)
+//     {
+//         video_log(LOG_LEVEL_ERROR, "Error writing packet, error: %d", ret);
+
+//         if (ctx->error_callback)
+//         {
+//             ctx->error_callback("Failed to write packet to stream", ret, ctx->user_data);
+//         }
+
+//         return VIDEO_ERROR_IO_FAILED;
+//     }
+
+//     // 更新统计信息
+//     update_statistics(ctx, packet);
+
+//     return VIDEO_SUCCESS;
+// }
+
+// 在 stream_publisher_write_packet 函数中修复时间戳
+VideoResult stream_publisher_write_packet(StreamPublisherContext* ctx, AVPacket* packet) {
+    if (!ctx || !packet) {
         return VIDEO_ERROR_INVALID_PARAM;
     }
-
-    if (ctx->state != PUBLISHER_STATE_CONNECTED)
-    {
+    
+    if (ctx->state != PUBLISHER_STATE_CONNECTED) {
         return VIDEO_ERROR_IO_FAILED;
     }
-
-    if (!ctx->header_written)
-    {
+    
+    if (!ctx->header_written) {
         video_log(LOG_LEVEL_ERROR, "Stream header not written yet");
         return VIDEO_ERROR_IO_FAILED;
     }
-
+    
+    // 修复时间戳处理
+    AVPacket cleaned_packet = {0};
+    av_init_packet(&cleaned_packet);
+    
+    // 复制包内容但不直接修改原始包
+    int ret = av_packet_ref(&cleaned_packet, packet);
+    if (ret < 0) {
+        return VIDEO_ERROR_ALLOC_FAILED;
+    }
+    
     // 设置起始时间戳
-    if (ctx->start_pts == AV_NOPTS_VALUE)
-    {
-        ctx->start_pts = packet->pts;
+    if (ctx->start_pts == AV_NOPTS_VALUE) {
+        ctx->start_pts = cleaned_packet.pts;
+        video_log(LOG_LEVEL_DEBUG, "Start PTS set to: %ld", ctx->start_pts);
     }
-
-    // 重新计算时间戳（从0开始）
-    if (packet->pts != AV_NOPTS_VALUE)
-    {
-        packet->pts -= ctx->start_pts;
+    
+    // 重新计算时间戳（从0开始，确保连续性）
+    if (cleaned_packet.pts != AV_NOPTS_VALUE) {
+        cleaned_packet.pts -= ctx->start_pts;
     }
-    if (packet->dts != AV_NOPTS_VALUE)
-    {
-        packet->dts -= ctx->start_pts;
+    if (cleaned_packet.dts != AV_NOPTS_VALUE) {
+        cleaned_packet.dts -= ctx->start_pts;
     }
-
+    
+    // 确保 DTS <= PTS（B帧可能导致DTS>PTS，但FLV不支持B帧）
+    if (cleaned_packet.dts != AV_NOPTS_VALUE && 
+        cleaned_packet.pts != AV_NOPTS_VALUE &&
+        cleaned_packet.dts > cleaned_packet.pts) {
+        // 对于FLV，强制DTS = PTS
+        cleaned_packet.dts = cleaned_packet.pts;
+    }
+    
+    // 确保时间戳非负
+    if (cleaned_packet.pts != AV_NOPTS_VALUE && cleaned_packet.pts < 0) {
+        cleaned_packet.pts = 0;
+    }
+    if (cleaned_packet.dts != AV_NOPTS_VALUE && cleaned_packet.dts < 0) {
+        cleaned_packet.dts = 0;
+    }
+    
     // 重新缩放时间戳
-    av_packet_rescale_ts(packet, ctx->input_timebase, ctx->video_stream->time_base);
-
+    av_packet_rescale_ts(&cleaned_packet, ctx->input_timebase, ctx->video_stream->time_base);
+    
     // 设置流索引
-    packet->stream_index = ctx->video_stream->index;
-
+    cleaned_packet.stream_index = ctx->video_stream->index;
+    
     // 写入包
-    int ret = av_interleaved_write_frame(ctx->format_ctx, packet);
-    if (ret < 0)
-    {
+    ret = av_interleaved_write_frame(ctx->format_ctx, &cleaned_packet);
+    
+    // 清理复制的包
+    av_packet_unref(&cleaned_packet);
+    
+    if (ret < 0) {
         video_log(LOG_LEVEL_ERROR, "Error writing packet, error: %d", ret);
-
-        if (ctx->error_callback)
-        {
-            ctx->error_callback("Failed to write packet to stream", ret, ctx->user_data);
-        }
-
         return VIDEO_ERROR_IO_FAILED;
     }
-
+    
     // 更新统计信息
     update_statistics(ctx, packet);
-
+    
     return VIDEO_SUCCESS;
 }
 
@@ -437,6 +578,15 @@ const char *stream_publisher_get_state_string(PublisherState state);
 
 // 配置获取
 const StreamPublisherConfig *stream_publisher_get_config(const StreamPublisherContext *ctx);
+
+static void update_statistics(StreamPublisherContext *ctx, AVPacket *packet)
+{
+    if (!ctx || !packet) return;
+    
+    ctx->stats.bytes_sent += packet->size;
+    ctx->stats.packets_sent++;
+    ctx->stats.last_packet_time = get_current_time_ms();
+}
 
 static int64_t get_current_time_ms(void)
 {

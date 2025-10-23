@@ -1,5 +1,5 @@
 // main.c
-// #include "stream_publisher.h"
+#include "stream_publisher.h"
 #include "video_capture.h"
 #include "video_encoder.h"
 #include "video_common.h"
@@ -28,7 +28,6 @@ void error_callback(const char *message, int error_code, void *user_data)
 
 int main(int argc, char **argv)
 {
-
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
@@ -45,7 +44,7 @@ int main(int argc, char **argv)
     // create module
     VideoCaptureContext *capture = video_capture_create();
     VideoEncoderContext *encoder = video_encoder_create();
-    // StreamPublisherContext *publisher = stream_publisher_create();
+    StreamPublisherContext *publisher = stream_publisher_create();
     FormatConverter *converter = NULL;
     if (!capture || !encoder)
     {
@@ -56,7 +55,7 @@ int main(int argc, char **argv)
     // config module
     VideoCaptureConfig capture_config = video_capture_config_default();
     VideoEncoderConfig encoder_config = video_encoder_config_default();
-    // StreamPublisherConfig publisher_config = publisher_config_default();
+    StreamPublisherConfig publisher_config = publisher_config_default();
 
     // init module
     ret = video_capture_init(capture, &capture_config);
@@ -69,11 +68,11 @@ int main(int argc, char **argv)
     {
         goto cleanup;
     }
-    // ret = stream_publisher_init(publisher, &publisher_config);
-    // if (ret != VIDEO_SUCCESS)
-    // {
-    //     goto cleanup;
-    // }
+    ret = stream_publisher_init(publisher, &publisher_config);
+    if (ret != VIDEO_SUCCESS)
+    {
+        goto cleanup;
+    }
 
     // open device
     ret = video_capture_open(capture);
@@ -82,33 +81,26 @@ int main(int argc, char **argv)
     ret = video_encoder_open(encoder);
     if (ret != VIDEO_SUCCESS)
         goto cleanup;
-    // ret = stream_publisher_set_video_params(publisher,
-    //                                         video_encoder_get_width(encoder),    // 宽度
-    //                                         video_encoder_get_height(encoder),   // 高度
-    //                                         AV_CODEC_ID_H264,                    // 编码器ID
-    //                                         AV_PIX_FMT_YUV420P,                  // 像素格式
-    //                                         video_encoder_get_timebase(encoder), // 时间基
-    //                                         400000);
-    // if (ret != VIDEO_SUCCESS)
-    //     goto cleanup;
-    // ret = stream_publisher_connect(publisher);
-    // if (ret != VIDEO_SUCCESS)
-    //     goto cleanup;
-    // ret = stream_publisher_write_header(publisher);
-    // if (ret != VIDEO_SUCCESS)
-    //     goto cleanup;
+    ret = stream_publisher_set_video_params(publisher,
+                                            video_encoder_get_width(encoder),    // 宽度
+                                            video_encoder_get_height(encoder),   // 高度
+                                            AV_CODEC_ID_H264,                    // 编码器ID
+                                            AV_PIX_FMT_YUV420P,                  // 像素格式
+                                            video_encoder_get_timebase(encoder), // 时间基
+                                            400000);
+    if (ret != VIDEO_SUCCESS)
+        goto cleanup;
+    ret = stream_publisher_connect(publisher);
+    if (ret != VIDEO_SUCCESS)
+        goto cleanup;
+    ret = stream_publisher_write_header(publisher);
+    if (ret != VIDEO_SUCCESS)
+        goto cleanup;
 
     // 创建格式转换器 (YUYV422 -> YUV420P)
-    converter = format_converter_create(
-        1280,               // 源宽度
-        720,                // 源高度
-        AV_PIX_FMT_YUYV422, // 源格式（采集格式）
-        1280,               // 目标宽度
-        720,                // 目标高度
-        AV_PIX_FMT_YUV420P  // 目标格式（编码器格式）
-    );
+    converter = format_converter_create(1280, 720, AV_PIX_FMT_YUYV422, 1280, 720, AV_PIX_FMT_YUV420P);
 
-    // start stream on
+    // start stream
     int frame_count = 0;
     while (g_running)
     {
@@ -134,28 +126,34 @@ int main(int argc, char **argv)
             if (ret == VIDEO_SUCCESS && packet_count > 0)
             {
                 // ret = stream_publisher_write_packets(publisher, packets, packet_count);
-                // video_encoder_free_packets(packets, packet_count);
-                printf("Frames processed ok\n");
+                ret= stream_publisher_write_packet(publisher, packets[0]);
+                printf("ret: %d\n", ret);
+
+                video_encoder_free_packets(packets, packet_count);
+                if (ret == VIDEO_SUCCESS)
+                {
+                    printf("Frames processed ok\n");
+                }
             }
-            // av_frame_free(&frame);
+            av_frame_free(&frame);
 
             frame_count++;
             if (frame_count % 10 == 0)
             {
                 printf("Frames processed: %d\n", frame_count);
+                // char path[256];
+                // sprintf(path, "../image/%d.%s", frame_count, "jpg");
+                // avframe_to_png(frame, path);
             }
-            // char path[256];
-            // sprintf(path, "../image/%d.%s", frame_count, "jpg");
-            // avframe_to_png(frame, path);
         }
     }
 
 cleanup:
-    // if (publisher)
-    // {
-    //     stream_publisher_write_trailer(publisher);
-    //     stream_publisher_destroy(publisher);
-    // }
+    if (publisher)
+    {
+        stream_publisher_write_trailer(publisher);
+        stream_publisher_destroy(publisher);
+    }
     if (encoder)
     {
         video_encoder_destory(encoder);
