@@ -7,6 +7,9 @@
         "functional": "c",
         "video_encoder.h": "c",
         "video_config.h": "c",
-        "imgutils.h": "c"
+        "imgutils.h": "c",
+        "camera_monitor.h": "c",
+        "stream_publisher.h": "c",
+        "video_monitor.h": "c"
     }
 }

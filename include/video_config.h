@@ -3,7 +3,7 @@
 
 #include "video_common.h"
 
-//
+// 
 typedef struct
 {
     char device_name[256];
