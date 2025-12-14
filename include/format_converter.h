@@ -3,6 +3,24 @@
 #define FORMAT_CONVERTER_H
 
 #include "video_common.h"
+// #include "video_log.h"
+
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
+#include <libavformat/avformat.h>
+#include <libavutil/time.h>
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
+#include <libavutil/avutil.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/opt.h>
+#include <libavutil/pixfmt.h>
+#include <libavutil/rational.h>
+
 
 typedef struct FormatConverter FormatConverter;
 
@@ -41,6 +59,11 @@ void format_converter_destroy(FormatConverter* converter);
 int format_converter_get_dst_width(FormatConverter* converter);
 int format_converter_get_dst_height(FormatConverter* converter);
 int format_converter_get_dst_format(FormatConverter* converter);
+
+
+#ifdef __cplusplus
+}
+#endif
 
 
 #endif

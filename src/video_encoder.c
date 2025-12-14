@@ -122,7 +122,7 @@ int video_encoder_close(VideoEncoderContext *ctx)
 
     if (ctx->codec_ctx)
     {
-        avcodec_close(ctx->codec_ctx);
+        // avcodec_close(ctx->codec_ctx);
         avcodec_free_context(&ctx->codec_ctx);
         ctx->codec_ctx = NULL;
     }

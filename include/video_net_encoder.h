@@ -1,0 +1,42 @@
+#ifndef VIDEO_ENCODER_H
+#define VIDEO_ENCODER_H
+
+// #include "video_common.h"
+#include "video_config.h"
+// #include "video_log.h"
+#include "pipeline_common.h"
+
+
+typedef struct VideoNetEncoderContext VideoNetEncoderContext;
+
+//
+VideoNetEncoderContext *video_net_encoder_create(int worker_count);
+int video_net_encoder_init(VideoNetEncoderContext *ctx, const VideoEncoderConfig *config);
+VideoResult video_net_encoder_destory(VideoNetEncoderContext *ctx);
+
+// 
+VideoResult video_net_encoder_open(VideoNetEncoderContext *ctx);
+VideoResult video_net_encoder_open_new(VideoNetEncoderContext* ctx);
+int video_net_encoder_close(VideoNetEncoderContext *ctx);
+int video_net_encoder_is_opened(VideoNetEncoderContext *ctx);
+
+//
+VideoResult video_net_encoder_send_frame(VideoNetEncoderContext *ctx, AVFrame *frame);
+VideoResult video_net_encoder_receive_packet(VideoNetEncoderContext *ctx, AVPacket **packet);
+VideoResult video_net_encoder_encode_frame(VideoNetEncoderContext *ctx, AVFrame *frame, AVPacket ***packets, int *packet_count);
+
+// 刷新编码器（获取剩余数据包）
+VideoResult video_net_encoder_flush(VideoNetEncoderContext *ctx, AVPacket ***packets, int *packet_count);
+
+// 信息获取
+int video_net_encoder_get_width(const VideoNetEncoderContext *ctx);
+int video_net_encoder_get_height(const VideoNetEncoderContext *ctx);
+AVRational video_net_encoder_get_timebase(const VideoNetEncoderContext *ctx);
+
+// 资源管理
+void video_net_encoder_free_packets(AVPacket **packets, int packet_count);
+
+VideoResult video_net_encoder_set_buffers(VideoNetEncoderContext* ctx, PipelineBuffer* input, PipelineBuffer* output);
+
+
+#endif

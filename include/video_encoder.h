@@ -3,6 +3,7 @@
 
 #include "video_common.h"
 #include "video_config.h"
+// #include "video_log.h"
 
 
 typedef struct VideoEncoderContext VideoEncoderContext;

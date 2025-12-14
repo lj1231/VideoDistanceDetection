@@ -4,9 +4,28 @@
 
 #include "video_common.h"
 #include "video_config.h"
+// #include "video_log.h"
+
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
+#include <libavformat/avformat.h>
+#include <libavutil/time.h>
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
+#include <libavutil/avutil.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/opt.h>
+#include <libavutil/pixfmt.h>
+#include <libavutil/rational.h>
+
 
 // 发布器句柄
-typedef struct StreamPublisherContext StreamPublisherContext;
+// typedef struct StreamPublisherContext StreamPublisherContext;
+
 
 // 流状态
 typedef enum
@@ -26,6 +45,32 @@ typedef struct
     int64_t last_packet_time;
     float average_bitrate; // kbps
 } PublisherStats;
+
+
+struct StreamPublisherContext
+{
+    AVFormatContext *format_ctx;
+    AVStream *video_stream;
+    AVCodecParameters *codec_par;
+
+    StreamPublisherConfig config;
+    PublisherState state;
+    PublisherStats stats;
+
+    // 回调函数
+    ErrorCallback error_callback;
+    StatusCallback status_callback;
+    void *user_data;
+
+    // 内部状态
+    int header_written;
+    int64_t start_pts;
+    int64_t last_pts;
+    AVRational input_timebase;
+
+    int video_params_set;
+};
+
 
 // 创建和销毁
 StreamPublisherContext *stream_publisher_create(void);
@@ -47,6 +92,7 @@ PublisherState stream_publisher_get_state(const StreamPublisherContext *ctx);
 // 流操作
 VideoResult stream_publisher_write_header(StreamPublisherContext *ctx);
 VideoResult stream_publisher_write_packet(StreamPublisherContext *ctx, AVPacket *packet);
+VideoResult stream_publisher_write_packet_new(StreamPublisherContext *ctx, AVPacket *packet);
 VideoResult stream_publisher_write_trailer(StreamPublisherContext *ctx);
 
 // 批量写入
@@ -64,5 +110,11 @@ void stream_publisher_set_status_callback(StreamPublisherContext *ctx, StatusCal
 
 // 配置获取
 const StreamPublisherConfig *stream_publisher_get_config(const StreamPublisherContext *ctx);
+
+
+#ifdef __cplusplus
+}
+#endif
+
 
 #endif

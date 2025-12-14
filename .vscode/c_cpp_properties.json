@@ -10,10 +10,13 @@
                 "/usr/include/x86_64-linux-gnu/libavdevice",
                 "/usr/include/x86_64-linux-gnu/libavformat",
                 "/usr/include/x86_64-linux-gnu/libavutil",
-                "${workspaceFolder}/include"
+                "/usr/local/include/opencv",
+                "/usr/local/include/opencv2",
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/Linux_x64_SDK",
+                "/usr/include/eigen3"
             ],
             "defines": [],
-            "compilerPath": "/home/sq/100ask_imx6ull-sdk/ToolChain/arm-buildroot-linux-gnueabihf_sdk-buildroot/bin/clang",
             "cStandard": "c17",
             "cppStandard": "c++14",
             "intelliSenseMode": "linux-clang-arm"
