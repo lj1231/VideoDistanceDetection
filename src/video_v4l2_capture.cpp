@@ -1,6 +1,5 @@
 // video_v4l2_capture.h
 #include "video_v4l2_capture.h"
-#include "v4l2_capture.h"
 
 extern "C"
 {
@@ -17,28 +16,7 @@ extern "C"
 #define AUDIO_REQUEST 4
 #define VIDEO_REQUEST 6
 
-struct VideoV4l2CaptureContext
-{
-    AVFormatContext *format_ctx;
-    AVCodecContext *codec_ctx;
-    AVStream *video_stream;
 
-    int video_stream_index;
-    long lLoginID;
-    long lRealHandleMain;
-    int is_opened;
-    int frame_number;
-
-    VideoCaptureConfig config;
-    PipelineBuffer *output_buffer;
-
-    // 工作线程
-    pthread_t worker_threads[8]; // 最多8个处理线程
-    int worker_count;
-
-    int fd;
-    v4l2_device_t *camera;
-};
 
 //
 VideoV4l2CaptureContext *video_v4l2_capture_create(void)
@@ -155,7 +133,7 @@ VideoResult video_v4l2_capture_open(VideoV4l2CaptureContext *ctx)
     const char *device = "/dev/video0";
     int width = 800;
     int height = 600;
-    unsigned int format = V4L2_PIX_FMT_MJPEG; // 或 V4L2_PIX_FMT_YUYV
+    unsigned int format = V4L2_PIX_FMT_MJPEG;
 
     // 初始化设备
     ctx->camera = v4l2_init(device, width, height, format);
@@ -169,6 +147,14 @@ VideoResult video_v4l2_capture_open(VideoV4l2CaptureContext *ctx)
     if (v4l2_start_capturing(ctx->camera) == -1)
     {
         fprintf(stderr, "开始采集失败\n");
+        v4l2_cleanup(ctx->camera);
+        return VIDEO_ERROR_OPEN_FAILED;
+    }
+
+    // 设置曝光时间
+    if (v4l2_set_exposure(ctx->camera,10) == -1)
+    {
+        fprintf(stderr, "曝光时间设置失败\n");
         v4l2_cleanup(ctx->camera);
         return VIDEO_ERROR_OPEN_FAILED;
     }

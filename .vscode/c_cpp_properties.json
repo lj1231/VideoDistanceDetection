@@ -14,7 +14,8 @@
                 "/usr/local/include/opencv2",
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/Linux_x64_SDK",
-                "/usr/include/eigen3"
+                "/usr/include/eigen3",
+                "${workspaceFolder}/Third_Party_Lib/mqttclient/libmqttclient/include/mqttclient"
             ],
             "defines": [],
             "cStandard": "c17",

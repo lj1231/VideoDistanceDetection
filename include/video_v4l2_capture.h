@@ -12,8 +12,33 @@
 #include "curl.h"
 #include "libxml/parser.h"
 #include "libxml/xmlmemory.h"
+#include "v4l2_capture.h"
 
-typedef struct VideoV4l2CaptureContext VideoV4l2CaptureContext;
+
+// typedef struct VideoV4l2CaptureContext VideoV4l2CaptureContext;
+
+struct VideoV4l2CaptureContext
+{
+    AVFormatContext *format_ctx;
+    AVCodecContext *codec_ctx;
+    AVStream *video_stream;
+
+    int video_stream_index;
+    long lLoginID;
+    long lRealHandleMain;
+    int is_opened;
+    int frame_number;
+
+    VideoCaptureConfig config;
+    PipelineBuffer *output_buffer;
+
+    // 工作线程
+    pthread_t worker_threads[8]; // 最多8个处理线程
+    int worker_count;
+
+    int fd;
+    v4l2_device_t *camera;
+};
 
 //
 VideoV4l2CaptureContext *video_v4l2_capture_create(void);

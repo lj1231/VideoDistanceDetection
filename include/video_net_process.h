@@ -5,7 +5,32 @@
 #include "pipeline_common.h"
 #include "video_common.h"
 
-typedef struct VideoProcessContext VideoProcessContext;
+// typedef struct VideoProcessContext VideoProcessContext;
+typedef struct VideoDistance {
+    int64_t timestamp;      // 时间戳（毫秒）
+    double displacement;  // X轴位移（像素或实际距离单位）
+    char unit[16];          // 单位，如 "mm", "cm", "m", "pixel"
+} VideoDistance;
+
+
+struct VideoProcessContext
+{
+    // 工作线程
+    pthread_t worker_threads[8]; // 最多8个处理线程
+    int worker_count;
+
+    PipelineBuffer *input_buffer;
+    PipelineBuffer *output_buffer;
+
+    // 统计
+    long long processed_frames;
+    long long failed_frames;
+    pthread_mutex_t stats_mutex;
+    int is_opened;
+
+    VideoDistance distance;
+};
+
 
 // 函数声明
 VideoProcessContext* video_process_create(int worker_count);
@@ -17,6 +42,5 @@ void video_process_set_parameters(VideoProcessContext* ctx, int denoise, int sha
 
 // 内部函数
 void* process_worker_thread(void* arg);
-// void process_image_frame(VideoProcessContext* ctx, ImageFrame* frame);
 
 #endif

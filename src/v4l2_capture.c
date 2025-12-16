@@ -273,6 +273,52 @@ int v4l2_save_frame(v4l2_device_t *dev, const char *filename, int timeout_ms) {
     return (int)size;
 }
 
+
+int v4l2_set_exposure(v4l2_device_t *dev, int exposure)
+{
+    // Camera Controls
+    //                   auto_exposure 0x009a0901 (menu)   : min=0 max=3 default=3 value=1
+    //          exposure_time_absolute 0x009a0902 (int)    : min=1 max=10000 step=1 default=312 value=500
+
+    if (!dev) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    // 假设 dev 内部保存了打开的设备 fd；按你的实际字段名改这里
+    int fd = dev->fd;
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+
+    if(exposure<1||exposure>10000){
+        printf("曝光数值范围 min=1 max=10000\n");
+        return -1;
+    }
+
+    // 1) 先切到手动曝光（很多 UVC 设备需要这样才能设置曝光值）
+    struct v4l2_control ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.id = V4L2_CID_EXPOSURE_AUTO;
+    ctrl.value = V4L2_EXPOSURE_MANUAL; // 手动曝光
+    if (ioctl(fd, VIDIOC_S_CTRL, &ctrl) < 0) {
+        // 不支持该控制项时，可能会返回 EINVAL；是否忽略取决于你的需求
+        return -1;
+    }
+
+    // 2) 设置曝光时间/曝光值
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.id = V4L2_CID_EXPOSURE_ABSOLUTE;
+    ctrl.value = exposure;
+
+    if (ioctl(fd, VIDIOC_S_CTRL, &ctrl) < 0) {
+        return -1;
+    }
+
+    return 0;
+}
+
 int v4l2_stop_capturing(v4l2_device_t *dev) {
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (xioctl(dev->fd, VIDIOC_STREAMOFF, &type) == -1) {

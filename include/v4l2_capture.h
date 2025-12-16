@@ -3,6 +3,9 @@
 
 #include <linux/videodev2.h>
 #include <cstddef>
+#include <errno.h>
+#include <string.h>
+#include <sys/ioctl.h>
 
 #define MAX_BUFFERS 4
 
@@ -53,6 +56,16 @@ int v4l2_capture_frame(v4l2_device_t *dev, void **data, size_t *size, int timeou
  * @return 成功返回保存的字节数，失败返回-1
  */
 int v4l2_save_frame(v4l2_device_t *dev, const char *filename, int timeout_ms);
+
+
+/**
+ * @brief 设置相机曝光时间（绝对曝光）
+ * @param dev 设备句柄
+ * @param exposure 曝光值（单位依设备而定，常见为“绝对曝光”刻度；建议先查询范围）
+ * @return 成功返回0，失败返回-1
+ */
+int v4l2_set_exposure(v4l2_device_t *dev, int exposure);
+
 
 /**
  * @brief 停止采集

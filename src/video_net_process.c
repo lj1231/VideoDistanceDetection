@@ -3,21 +3,17 @@
 #include "video_net_process.h"
 #include "image_process.h"
 
-struct VideoProcessContext
-{
-    // 工作线程
-    pthread_t worker_threads[8]; // 最多8个处理线程
-    int worker_count;
+#include <sys/time.h>  // 必须的，包含 struct timeval 和 gettimeofday
+#include <unistd.h>    // 可选的，但通常需要用于其他系统调用
+#include <stdint.h>    // 为了 int64_t 类型
 
-    PipelineBuffer *input_buffer;
-    PipelineBuffer *output_buffer;
 
-    // 统计
-    long long processed_frames;
-    long long failed_frames;
-    pthread_mutex_t stats_mutex;
-    int is_opened;
-};
+// 获取当前时间戳（毫秒）
+int64_t get_current_timestamp_ms(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
 
 VideoProcessContext *video_process_create(int worker_count)
 {
@@ -49,6 +45,7 @@ VideoResult video_process_destroy(VideoProcessContext *ctx)
     return VIDEO_SUCCESS;
 }
 
+
 // 处理工作线程
 void *process_worker_thread(void *arg)
 {
@@ -65,7 +62,10 @@ void *process_worker_thread(void *arg)
         if (buffer_pop(ctx->input_buffer, &frame) == 0)
         {
             // 处理图像帧
-            process_image_frame(ctx, &frame);
+            // process_image_frame(ctx, &frame);
+            
+            process_image_frame_distance(ctx, &frame, &ctx->distance.displacement);
+            ctx->distance.timestamp = get_current_timestamp_ms();
 
             // 推送到输出缓冲区
             if (ctx->output_buffer)
