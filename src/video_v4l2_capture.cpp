@@ -130,9 +130,9 @@ void *capture_worker_thread(void *arg)
 
 VideoResult video_v4l2_capture_open(VideoV4l2CaptureContext *ctx)
 {
-    const char *device = "/dev/video0";
-    int width = 800;
-    int height = 600;
+    const char *device = "/dev/video2";
+    int width = 1920;
+    int height = 1080;
     unsigned int format = V4L2_PIX_FMT_MJPEG;
 
     // 初始化设备

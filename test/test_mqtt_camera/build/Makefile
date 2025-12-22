@@ -3,21 +3,23 @@ CXX = g++
 CC = gcc
 
 # 本地目录
-PATH_LOCAL = /home/alientek/code/VideoDistanceDetection
+PATH_LOCAL = /home/wq/code/VideoDistanceDetection
 PATH_THIRD = ${PATH_LOCAL}/Third_Party_Lib
 
 INCLUDE_LOCAL = ${PATH_LOCAL}/include
 SRC_LOCAL = ${PATH_LOCAL}/src
 
 # 编译选项
-CXXFLAGS += -Wall -std=c++11 -I /usr/include/x86_64-linux-gnu -I ${INCLUDE_LOCAL} -I ${INCLUDE_LOCAL}/sdk
+CXXFLAGS += -Wall -std=c++17 -I /usr/include/x86_64-linux-gnu -I ${INCLUDE_LOCAL} -I ${INCLUDE_LOCAL}/sdk
 CFLAGS += -Wall -I /usr/include/x86_64-linux-gnu -I ${INCLUDE_LOCAL} -I ${INCLUDE_LOCAL}/sdk
 
 
 CFLAGS += -I ${PATH_LOCAL}/Linux_x64_SDK \
 		-I ${PATH_LOCAL}/Linux_x64_SDK/curl-7.27.0/include/curl	\
 		-I ${PATH_LOCAL}/Linux_x64_SDK/libxml2-2.7.2/include
-CFLAGS += -I /usr/local/include/opencv4  -I /usr/local/include/opencv4/opencv2 -I /usr/include/eigen3
+
+CFLAGS += -I /usr/include/opencv4  -I /usr/include/opencv4/opencv2 -I /usr/include/eigen3
+CXXFLAGS += -I /usr/include/opencv4  -I /usr/include/opencv4/opencv2 -I /usr/include/eigen3
 
 
 CXXFLAGS += -I ${PATH_LOCAL}/Linux_x64_SDK \
@@ -55,10 +57,11 @@ LDFLAGS += ${PATH_MQTT}/lib/libmqttclient.so
 LIBS = /usr/lib/x86_64-linux-gnu/libavformat.so \
        /usr/lib/x86_64-linux-gnu/libavcodec.so \
        /usr/lib/x86_64-linux-gnu/libavutil.so \
-	   /lib/x86_64-linux-gnu/libcurl.so.4 \
-	   /usr/local/lib/libiconv.so \
-	   -liconv_hook \
        -lswscale -lpthread -lm -lcjson
+
+# 	   /lib/x86_64-linux-gnu/libcurl.so.4 \
+# 	   /usr/local/lib/libiconv.so \
+# 	   -liconv_hook \
 
 # SDK
 LDFLAGS += -L ${PATH_LOCAL}/Linux_x64_SDK/20160906/lib/inf_net_sdk -l Inf_net_lib \
@@ -82,7 +85,8 @@ OBJS = ../build/main.o \
 		../build/image_process.o \
 		../build/video_net_encoder.o \
 		../build/stream_net_publisher.o \
-		../build/video_mqtt.o
+		../build/video_mqtt.o \
+		../build/CircleDetector.o
 
 # 编译目标
 TARGET = test
@@ -130,6 +134,9 @@ ${TARGET}:${OBJS}
 
 ../build/video_mqtt.o:
 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/video_mqtt.c  -o $@
+
+../build/CircleDetector.o:
+	${CXX} ${CXXFLAGS}  -c ${SRC_LOCAL}/CircleDetector.cpp  -o $@
 
 clean:
 	rm ../build/*.o ../build/*.jpg ${TARGET} -rf

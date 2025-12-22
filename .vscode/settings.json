@@ -92,5 +92,6 @@
         "curl.h": "c",
         "poll.h": "c",
         "v4l2_capture.h": "c"
-    }
+    },
+    "cmake.sourceDirectory": "/home/wq/code/VideoDistanceDetection/Linux_x64_SDK/curl-7.27.0/lib"
 }
