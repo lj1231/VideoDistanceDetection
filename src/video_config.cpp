@@ -7,8 +7,8 @@ VideoCaptureConfig video_capture_config_default(void) {
     strcpy(config.device_name, "/dev/video0");
     strcpy(config.input_format, "v4l2");
 
-    config.width = 800;
-    config.height = 600;
+    config.width = 1280;
+    config.height = 720;
     config.frame_rate = 30;
     config.pixel_format = AV_PIX_FMT_YUYV422;
     return config;
@@ -20,8 +20,8 @@ VideoCaptureConfig video_net_capture_config_default(void) {
     strcpy(config.device_name, "/dev/video0");
     strcpy(config.input_format, "v4l2");
 
-    config.width = 800;
-    config.height = 600;
+    config.width = 1920;
+    config.height = 1080;
     config.frame_rate = 30;
     config.pixel_format = AV_PIX_FMT_YUYV422;
 
@@ -30,19 +30,43 @@ VideoCaptureConfig video_net_capture_config_default(void) {
     strcpy(config.pszName, "admin");
     strcpy(config.pszPassword, "");
 
-    config.sRealPlayInfo.iChannel = 0;
-    config.sRealPlayInfo.iAVType = DATA_VIDEO;
-    config.sRealPlayInfo.iEncodeType = VIDEO_MJPEG;
+    // config.sRealPlayInfo.iChannel = 0;
+    // config.sRealPlayInfo.iAVType = DATA_VIDEO;
+    // config.sRealPlayInfo.iEncodeType = VIDEO_MJPEG;
 
     return config;
 }
+
+VideoCaptureConfig video_net_uni_capture_config_default(void) {
+    VideoCaptureConfig config = {0};
+
+    strcpy(config.device_name, "/dev/video0");
+    strcpy(config.input_format, "v4l2");
+
+    config.width = 1920;
+    config.height = 1080;
+    config.frame_rate = 30;
+    config.pixel_format = AV_PIX_FMT_YUYV422;
+
+    strcpy(config.ip, "192.168.1.68");
+    config.port = 80;
+    strcpy(config.username, "admin");
+    strcpy(config.password, "admin123");
+
+    // config.sRealPlayInfo.iChannel = 0;
+    // config.sRealPlayInfo.iAVType = DATA_VIDEO;
+    // config.sRealPlayInfo.iEncodeType = VIDEO_MJPEG;
+
+    return config;
+}
+
 
 VideoEncoderConfig video_encoder_config_default(void) {
     VideoEncoderConfig config = {0};
 
     strcpy(config.codec_name, "libx264");
-    config.width = 800;
-    config.height = 600;
+    config.width = 1920;
+    config.height = 1080;
     config.bit_rate = 2000000;
     config.frame_rate = 5;
     config.gop_size = 10;

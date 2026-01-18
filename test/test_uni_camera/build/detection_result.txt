@@ -1,0 +1,3 @@
+# Circle Marker Detection Results
+# Total markers: 0
+# Format: ID, CenterX, CenterY, MajorAxis, MinorAxis, Angle, PosX, PosY, PosZ, NormalX, NormalY, NormalZ, ReprojError

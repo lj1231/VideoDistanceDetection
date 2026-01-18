@@ -8,7 +8,6 @@ sudo /usr/local/nginx/sbin/nginx
 <!-- 启动拉流端 -->
 ffplay rtmp://localhost:1935/live/camera
 
-
 <!-- HTTP服务器测试 -->
 test目录下编译test_monitor和test_server项目并执行
 
@@ -20,3 +19,16 @@ ffmpeg -f v4l2 -input_format yuyv422 -video_size 2592x1944 -framerate 5 -i /dev/
 
 <!-- v4l2 -->
 sudo apt install guvcview v4l-utils
+
+sudo apt install libeigen3-dev
+
+sudo apt install libcjson-dev
+
+export LD_LIBRARY_PATH = $LD_LIBRARY_PATH:/home/firefly/Desktop/code/VideoDistanceDetection/lib/libunivisionsdk.so
+
+export LD_LIBRARY_PATH=/home/firefly/Desktop/code/VideoDistanceDetection/lib:$LD_LIBRARY_PATH
+
+
+<!-- MQTTX install -->
+# 下载 ARM64 版本的 MQTTX deb 包
+wget https://github.com/emqx/MQTTX/releases/download/v1.9.6/mqttx_1.9.6_arm64.deb

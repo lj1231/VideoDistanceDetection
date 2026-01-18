@@ -6,12 +6,32 @@
 #include "video_log.h"
 #include "pipeline_common.h"
 
-#include <IPCNetSDK.h>
-#include <NET_CGI.h>
-// #include <SearchDevice.h>
-#include "curl.h"
-#include "libxml/parser.h"
-#include "libxml/xmlmemory.h"
+#include "sdk.h"
+
+struct VideoNetCaptureContext
+{
+    AVFormatContext *format_ctx;
+    AVCodecContext *codec_ctx;
+    AVStream *video_stream;
+
+    int video_stream_index;
+    long lLoginID;
+    long lRealHandleMain;
+    int is_opened;
+
+    int frame_number;
+
+    VideoCaptureConfig config;
+    PipelineBuffer *output_buffer;
+    // fRealDataCallBack callback;
+
+    UNIV_DEV_LOGIN_PARAM dev;
+    uint64_t userID = 0;
+
+    uint64_t playHandle;
+    uint64_t snapHandle;
+
+};
 
 typedef struct VideoNetCaptureContext VideoNetCaptureContext;
 

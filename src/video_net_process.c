@@ -62,7 +62,7 @@ void *process_worker_thread(void *arg)
         if (buffer_pop(ctx->input_buffer, &frame) == 0)
         {
             // 处理图像帧
-            // process_image_frame(ctx, &frame);
+            // process_image_frame_uni(ctx, &frame);
             
             process_image_frame_distance(ctx, &frame, &ctx->distance.displacement);
             ctx->distance.timestamp = get_current_timestamp_ms();

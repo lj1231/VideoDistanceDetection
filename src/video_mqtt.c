@@ -18,6 +18,7 @@ struct VideoMQTTContext
     pthread_t receive_thread; // 接收线程
 
     VideoV4l2CaptureContext *camera_ctx_;
+    VideoNetCaptureContext *unicamera_ctx_;
     VideoProcessContext *process_ctx_;
 
     int is_opened;
@@ -76,6 +77,74 @@ void *mqtt_receive_thread(void *arg)
     VideoMQTTContext *ctx = (VideoMQTTContext *)arg;
 }
 
+static int32_t set_cfg_contrast_camera(uint64_t userID, uint8_t contrast) {
+    UNIV_DEV_CAMERA_PARAM cfg = {0};
+    cfg.scene = -1; // 获取当前生效的场景
+    int32_t ret = UNIV_DEV_GetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+    printf("UNIV_DEV_GetConfig retCode[%d]\n", ret);
+    printf("camera scene[%d]\n", cfg.scene);
+
+    cfg.fullParam.basic.videoEffect.contrast=contrast;
+
+    ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+    printf("UNIV_DEV_SetConfig retCode[%d]\n", ret);
+    return ret;
+}
+
+
+static int32_t set_cfg_brightness_camera(uint64_t userID, uint8_t brightness) {
+    UNIV_DEV_CAMERA_PARAM cfg = {0};
+    cfg.scene = -1; // 获取当前生效的场景
+    int32_t ret = UNIV_DEV_GetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+    printf("UNIV_DEV_GetConfig retCode[%d]\n", ret);
+    printf("camera scene[%d]\n", cfg.scene);
+
+    cfg.fullParam.basic.videoEffect.brightness=brightness;
+
+    ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+    printf("UNIV_DEV_SetConfig retCode[%d]\n", ret);
+    return ret;
+}
+
+// set focus params
+static int32_t set_cfg_camera_focus(uint64_t userID, UNIV_DEV_CAMERA_FOCUS *cfg_focus, uint32_t zoom_ration) {
+    UNIV_DEV_CAMERA_PARAM get_cfg = {0};
+    get_cfg.scene = -1; // 获取当前生效的场景
+    int32_t ret = UNIV_DEV_GetConfig(userID, UNIV_CFG_CAMERA, &get_cfg, sizeof(get_cfg));
+    printf("UNIV_DEV_GetConfig retCode[%d]\n", ret);
+    printf("camera mode[%d]\n", get_cfg.fullParam.extra.focus.mode);
+    printf("camera initialize[%d]\n", get_cfg.fullParam.extra.focus.initialize);
+    printf("camera sensitivity[%d]\n", get_cfg.fullParam.extra.focus.sensitivity);
+    printf("camera minFocusLength[%d]\n", get_cfg.fullParam.extra.focus.minFocusLength);
+    printf("camera ratioLimit[%d]\n", get_cfg.fullParam.extra.focus.ratioLimit);
+    printf("camera ratioShow[%d]\n", get_cfg.fullParam.extra.focus.ratioShow);
+    printf("camera alg[%d]\n", get_cfg.fullParam.extra.focus.alg);
+
+    // UNIV_DEV_CAMERA_PARAM set_cfg = {0};
+    // set_cfg.fullParam.extra.focus.mode = cfg_focus->mode;
+    // set_cfg.fullParam.extra.focus.initialize = cfg_focus->initialize;
+    // set_cfg.fullParam.extra.focus.sensitivity = cfg_focus->sensitivity;
+    // set_cfg.fullParam.extra.focus.minFocusLength = cfg_focus->minFocusLength;
+    // set_cfg.fullParam.extra.focus.ratioLimit = cfg_focus->ratioLimit;
+    // set_cfg.fullParam.extra.focus.ratioShow = cfg_focus->ratioShow;
+    // set_cfg.fullParam.extra.focus.alg = cfg_focus->alg;
+    // ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_CAMERA, &set_cfg, sizeof(set_cfg));
+    // printf("UNIV_DEV_SetConfig retCode[%d]\n", ret);
+
+
+    uint32_t zoom_ration_cfg = {0};
+    zoom_ration_cfg = zoom_ration;
+    ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_PTZ_ZOOM_RATION, &zoom_ration_cfg, sizeof(zoom_ration_cfg));
+    printf("UNIV_DEV_SetConfig retCode[%d]\n", ret);
+    printf("camera zoom_ration_cfg[%d]\n", zoom_ration_cfg);
+
+    ret = UNIV_DEV_GetConfig(userID, UNIV_CFG_PTZ_ZOOM_RATION, &zoom_ration_cfg, sizeof(zoom_ration_cfg));
+    printf("UNIV_DEV_GetConfig retCode[%d]\n", ret);
+    printf("camera zoom_ration_cfg[%d]\n", zoom_ration_cfg);
+
+    return ret;
+}
+
 // 数据回调函数
 static void interceptor_handler(void *client, message_data_t *msg)
 {
@@ -98,7 +167,7 @@ static void interceptor_handler(void *client, message_data_t *msg)
         return;
     }
 
-    // 提取 brightness 字段
+    // 提取 imaging_params 字段
     cJSON *imaging_params = cJSON_GetObjectItem(root, "imaging_params");
     if (imaging_params != NULL)
     {
@@ -108,23 +177,35 @@ static void interceptor_handler(void *client, message_data_t *msg)
             printf("brightness (数字): %f\n", brightness->valuedouble);
 
             // 相机驱动函数调用
-            if (g_mqtt_ctx == NULL || g_mqtt_ctx->camera_ctx_ == NULL || g_mqtt_ctx->camera_ctx_->camera == NULL)
+            if (g_mqtt_ctx == NULL || g_mqtt_ctx->unicamera_ctx_ == NULL || g_mqtt_ctx->unicamera_ctx_->userID == 0)
             {
                 return;
             }
-
-            // 设置曝光时间
-            if (v4l2_set_exposure(g_mqtt_ctx->camera_ctx_->camera, brightness->valuedouble) == -1)
-            {
-                fprintf(stderr, "曝光时间设置失败\n");
-                v4l2_cleanup(g_mqtt_ctx->camera_ctx_->camera);
-                return;
-            }
+            set_cfg_brightness_camera(g_mqtt_ctx->unicamera_ctx_->userID, (int)brightness->valuedouble);
         }
     }
-    else
-    {
-        printf("未找到 imaging_params 字段\n");
+
+    // 提取 focus_params 字段
+    cJSON *focus_params = cJSON_GetObjectItem(root, "focus_params");
+    if(focus_params != NULL){
+        cJSON *mode = cJSON_GetObjectItem(focus_params, "mode");
+        cJSON *initialize = cJSON_GetObjectItem(focus_params, "initialize");
+        cJSON *sensitivity = cJSON_GetObjectItem(focus_params, "sensitivity");
+        cJSON *minFocusLength = cJSON_GetObjectItem(focus_params, "minFocusLength");
+        cJSON *ratioLimit = cJSON_GetObjectItem(focus_params, "ratioLimit");
+        cJSON *ratioShow = cJSON_GetObjectItem(focus_params, "ratioShow");
+        cJSON *alg = cJSON_GetObjectItem(focus_params, "alg");
+        cJSON *zoom_ration = cJSON_GetObjectItem(focus_params, "zoom_ration");
+
+        UNIV_DEV_CAMERA_FOCUS cfg_focus = {0};
+        cfg_focus.mode = mode->valueint;
+        cfg_focus.initialize = initialize->valueint;
+        cfg_focus.sensitivity = sensitivity->valueint;
+        cfg_focus.minFocusLength = minFocusLength->valueint;
+        cfg_focus.ratioLimit = ratioLimit->valueint;
+        cfg_focus.ratioShow = ratioShow->valueint;
+        cfg_focus.alg = alg->valueint;
+        set_cfg_camera_focus(g_mqtt_ctx->unicamera_ctx_->userID, &cfg_focus, zoom_ration->valueint);
     }
 
     cJSON_Delete(root);
@@ -229,6 +310,12 @@ void video_mqtt_destory(VideoMQTTContext *ctx)
 int video_mqtt_set_camera_ctx(VideoMQTTContext *ctx, VideoV4l2CaptureContext *camera_ctx)
 {
     ctx->camera_ctx_ = camera_ctx;
+}
+
+
+int video_mqtt_set_unicamera_ctx(VideoMQTTContext *ctx, VideoNetCaptureContext *unicamera_ctx_)
+{
+    ctx->unicamera_ctx_ = unicamera_ctx_;
 }
 
 int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *process_ctx)

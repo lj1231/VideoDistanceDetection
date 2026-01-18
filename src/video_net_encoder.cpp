@@ -366,6 +366,7 @@ void initialize_codec_stream(AVStream *&stream, AVCodecContext *&codec_ctx, AVCo
     }
 
     AVDictionary *codec_options = nullptr;
+    // av_dict_set(&codec_options, "profile", "high", 0);
     av_dict_set(&codec_options, "profile", "high444", 0);
     av_dict_set(&codec_options, "preset", "superfast", 0);
     av_dict_set(&codec_options, "tune", "zerolatency", 0);
@@ -415,7 +416,8 @@ VideoResult video_net_encoder_open(VideoNetEncoderContext *ctx)
     initialize_io_context(ctx->ofmt_ctx, "rtmp://localhost:1935/live/camera");
 
 
-    ctx->codec = avcodec_find_encoder(AV_CODEC_ID_H264);
+    // ctx->codec = avcodec_find_encoder(AV_CODEC_ID_H264);
+    ctx->codec = avcodec_find_encoder_by_name("libx264");
     if (!ctx->codec)
     {
         printf("Cannot find encoder\n");

@@ -17,8 +17,8 @@ int circle_detect(cv::Mat origin_image, cv::Mat &result_image, std::vector<Detec
 
     // 2. 配置检测参数
     DetectorParams params;
-    params.min_axis_length = 40.0;          // 最小轴长5像素
-    params.max_axis_length = 100.0;        // 最大轴长500像素
+    params.min_axis_length = 125.0;          // 最小轴长5像素
+    params.max_axis_length = 200.0;        // 最大轴长500像素
     params.min_axis_ratio = 0.3;           // 最小轴比0.3
     params.fit_error_thresh = 2.0;         // 拟合误差阈值2像素
     params.min_contour_points = 20;        // 最小轮廓点数
@@ -30,7 +30,7 @@ int circle_detect(cv::Mat origin_image, cv::Mat &result_image, std::vector<Detec
     // 3. 创建检测器
     CircleMarkerDetector detector(K, params);
     std::string image_path = "D:/项目文件/广西卡迪亚/图像/_20250804191136_9_400.png";
-    std::cout << "处理单张图像: " << image_path << std::endl;
+    // std::cout << "处理单张图像: " << image_path << std::endl;
 
     cv::Mat image = origin_image.clone();
     if (image.empty()) {
@@ -191,7 +191,7 @@ int mat_to_avframe(const cv::Mat& mat, AVFrame** frame) {
     }
 
     // 2. 计算降采样尺寸（固定高度720，保持宽高比）
-    const int target_height = 600;
+    const int target_height = 1080;
     double scale = static_cast<double>(target_height) / mat.rows; // 缩放比例
     int target_width = static_cast<int>(mat.cols * scale);       // 目标宽度：960
     cv::Size target_size(target_width, target_height);
@@ -297,7 +297,7 @@ void process_image_frame_distance(VideoProcessContext* ctx, ImageFrame* frame, d
     if (img.empty()) {
         std::cerr << "解码失败！数据大小：" << mjpg_data.size() << "字节" << std::endl;
     } else {
-        std::cout << "解码成功，图像尺寸：" << img.cols << "×" << img.rows << std::endl;
+        // std::cout << "解码成功，图像尺寸：" << img.cols << "×" << img.rows << std::endl;
     }
 
     // 5. 图像处理流程
@@ -343,6 +343,81 @@ void process_image_frame_distance(VideoProcessContext* ctx, ImageFrame* frame, d
     
 }
 
+static void write_file(const char* name, const void* ptr, int len) {
+    FILE* fp = fopen(name, "wb+");
+    if (fp) {
+        fwrite(ptr, len, 1, fp);
+        fclose(fp);
+    } else {
+        sprintf((char*)stderr, "create file %s failed!!!\n", name);
+    }
+}
+
+cv::Mat jpeg_to_mat(unsigned char* jpeg_data, size_t jpeg_size)
+{
+    // 把JPEG字节存进一个Mat
+    cv::Mat buf(1, jpeg_size, CV_8UC1, jpeg_data);
+    // 解码成图像Mat
+    cv::Mat img = cv::imdecode(buf, cv::IMREAD_COLOR);  // 解码成BGR格式
+    return img;
+}
+
+
+void process_image_frame_uni(VideoProcessContext* ctx, ImageFrame* frame, double* distance)
+{
+    static int cnt = 0;
+    // char name[100];
+    // snprintf(name, sizeof(name), "_%d.jpg", cnt++);
+    std::string image_path = std::to_string(cnt)+".jpg";
+    cnt++;
+
+    cv::Mat img = jpeg_to_mat(frame->data, frame->size);
+    // cv::imshow("JPEG Frame", frame_img);
+    // cv::imwrite(image_path, frame_img);  // 保存成文件
+
+
+    // 5. 图像处理流程
+    *distance = 10;
+    cv::Mat result_image;
+    std::vector<DetectedMarker> result_markers;
+    circle_detect(img, result_image, result_markers);
+
+    for (const auto& marker : result_markers) {
+        //二维信息
+        std::cout << "--- 标志点 ID: " << marker.id << " ---" << std::endl;
+        std::cout << "  椭圆中心: (" << marker.center.x << ", " << marker.center.y << ")" << std::endl;
+        std::cout << "  长轴/短轴: " << marker.major_axis << " / " << marker.minor_axis << " 像素" << std::endl;
+        std::cout << "  轴比: " << marker.axis_ratio << std::endl;
+        std::cout << "  拟合误差: " << marker.fit_error << " 像素" << std::endl;
+
+        //三维信息
+        if (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size()) {
+            const CirclePose& pose = marker.poses[marker.best_pose_idx];
+            std::cout << "  3D位置: [" << pose.position.transpose() << "] m" << std::endl;//单解
+            std::cout << "  法向量: [" << pose.normal.transpose() << "]" << std::endl;
+            std::cout << "  重投影误差: " << pose.reprojection_error << std::endl;
+
+            // 输出所有解
+            std::cout << "  共 " << marker.poses.size() << " 个位姿解:" << std::endl;
+            for (size_t i = 0; i < marker.poses.size(); ++i) {
+                const auto& p = marker.poses[i];
+                std::cout << "    解" << i + 1 << ": pos=[" << p.position.transpose()
+                    << "], err=" << p.reprojection_error;
+                if ((int)i == marker.best_pose_idx) std::cout << " [最佳]";
+                std::cout << std::endl;
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    // 6. 转换为 AVFrame
+    int ret = mat_to_avframe(result_image, &frame->avframe);
+    // int ret = mat_to_avframe(img, &frame->avframe);
+    if (ret != 0) {
+        std::cerr << "转换失败（错误码：" << ret << ")" << std::endl;
+    }
+
+}
 
 #ifdef __cplusplus
 }

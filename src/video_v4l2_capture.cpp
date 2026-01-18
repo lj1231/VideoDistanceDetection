@@ -130,9 +130,9 @@ void *capture_worker_thread(void *arg)
 
 VideoResult video_v4l2_capture_open(VideoV4l2CaptureContext *ctx)
 {
-    const char *device = "/dev/video2";
-    int width = 1920;
-    int height = 1080;
+    const char *device = "/dev/video0";
+    int width = 1280;
+    int height = 720;
     unsigned int format = V4L2_PIX_FMT_MJPEG;
 
     // 初始化设备
@@ -152,12 +152,12 @@ VideoResult video_v4l2_capture_open(VideoV4l2CaptureContext *ctx)
     }
 
     // 设置曝光时间
-    if (v4l2_set_exposure(ctx->camera,10) == -1)
-    {
-        fprintf(stderr, "曝光时间设置失败\n");
-        v4l2_cleanup(ctx->camera);
-        return VIDEO_ERROR_OPEN_FAILED;
-    }
+    // if (v4l2_set_exposure(ctx->camera,10) == -1)
+    // {
+    //     fprintf(stderr, "曝光时间设置失败\n");
+    //     v4l2_cleanup(ctx->camera);
+    //     return VIDEO_ERROR_OPEN_FAILED;
+    // }
 
     // 创建工作线程
     for (int i = 0; i < ctx->worker_count; i++)

@@ -3,7 +3,7 @@ CXX = g++
 CC = gcc
 
 # 本地目录
-PATH_LOCAL = /home/wq/code/VideoDistanceDetection
+PATH_LOCAL = /home/firefly/Desktop/code/VideoDistanceDetection
 PATH_THIRD = ${PATH_LOCAL}/Third_Party_Lib
 
 INCLUDE_LOCAL = ${PATH_LOCAL}/include
@@ -27,7 +27,7 @@ CXXFLAGS += -I ${PATH_LOCAL}/Linux_x64_SDK \
 		-I ${PATH_LOCAL}/Linux_x64_SDK/libxml2-2.7.2/include \
 
 # MQTT
-PATH_MQTT = ${PATH_THIRD}/mqttclient/libmqttclient
+PATH_MQTT = ${PATH_THIRD}/mqttclient/libmqttclient-arm
 
 CFLAGS += -I ${PATH_MQTT}/include/mqtt \
 		-I ${PATH_MQTT}/include/mqttclient \
@@ -54,9 +54,9 @@ LDFLAGS += ${PATH_MQTT}/lib/libmqttclient.so
 
 
 # 链接选项
-LIBS = /usr/lib/x86_64-linux-gnu/libavformat.so \
-       /usr/lib/x86_64-linux-gnu/libavcodec.so \
-       /usr/lib/x86_64-linux-gnu/libavutil.so \
+LIBS = /usr/lib/aarch64-linux-gnu/libavformat.so \
+       /usr/lib/aarch64-linux-gnu/libavcodec.so \
+       /usr/lib/aarch64-linux-gnu/libavutil.so \
        -lswscale -lpthread -lm -lcjson
 
 # 	   /lib/x86_64-linux-gnu/libcurl.so.4 \
@@ -64,11 +64,7 @@ LIBS = /usr/lib/x86_64-linux-gnu/libavformat.so \
 # 	   -liconv_hook \
 
 # SDK
-LDFLAGS += -L ${PATH_LOCAL}/Linux_x64_SDK/20160906/lib/inf_net_sdk -l Inf_net_lib \
-		-L ${PATH_LOCAL}/Linux_x64_SDK/20160906/lib/inf_cgi_lib -l InfCGI \
-		-L ${PATH_LOCAL}/Linux_x64_SDK/20160906/lib/inf_fun_lib -l Inf_fun_lib \
-		-L ${PATH_LOCAL}/Linux_x64_SDK/20160906/lib/inf_search_lib -l SearchDevice \
-		-lstdc++ \
+LDFLAGS += -lstdc++ \
 		-L ${PATH_LOCAL}/Linux_x64_SDK/curl-7.27.0/lib \
     	-L /lib/x86_64-linux-gnu/  # <--- 添加这一行
 

@@ -15,6 +15,8 @@ void process_image_frame(VideoProcessContext* ctx, ImageFrame* frame);
 
 void process_image_frame_distance(VideoProcessContext* ctx, ImageFrame* frame, double *distance);
 
+void process_image_frame_uni(VideoProcessContext* ctx, ImageFrame* frame, double *distance);
+
 
 #ifdef __cplusplus
 }

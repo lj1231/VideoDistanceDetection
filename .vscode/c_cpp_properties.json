@@ -17,7 +17,7 @@
                 "/usr/include/eigen3",
                 "${workspaceFolder}/Third_Party_Lib/mqttclient/libmqttclient/include/mqttclient",
                 "/usr/include/opencv4",
-                "/home/wq/code/VideoDistanceDetection/include/",
+                "/home/firefly/Desktop/code/VideoDistanceDetection/include",
                 "/usr/include/opencv4",
                 "/usr/include/opencv4/opencv2"
             ],

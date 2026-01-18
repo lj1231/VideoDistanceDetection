@@ -3,7 +3,7 @@
 
 #include "video_common.h"
 
-#include <IPCNetSDK.h>
+// #include <IPCNetSDK.h>
 // #include <NET_CGI.h>
 // #include <SearchDevice.h>
 // #include "curl.h"
@@ -25,7 +25,12 @@ typedef struct
     char pszName[256];
     char pszPassword[256];
 
-    S_REALPLAY_INFO sRealPlayInfo;
+    char ip[128];
+    unsigned int port;
+    char username[256];
+    char password[256];
+
+    // S_REALPLAY_INFO sRealPlayInfo;
 
 } VideoCaptureConfig;
 
@@ -55,6 +60,7 @@ typedef struct
 
 //
 VideoCaptureConfig video_net_capture_config_default(void);
+VideoCaptureConfig video_net_uni_capture_config_default(void);
 VideoCaptureConfig video_capture_config_default(void);
 VideoEncoderConfig video_encoder_config_default(void);
 StreamPublisherConfig publisher_config_default(void);

@@ -6,12 +6,12 @@
 #include "video_log.h"
 #include "pipeline_common.h"
 
-#include <IPCNetSDK.h>
-#include <NET_CGI.h>
-// #include <SearchDevice.h>
-#include "curl.h"
-#include "libxml/parser.h"
-#include "libxml/xmlmemory.h"
+// #include <IPCNetSDK.h>
+// #include <NET_CGI.h>
+// // #include <SearchDevice.h>
+// #include "curl.h"
+// #include "libxml/parser.h"
+// #include "libxml/xmlmemory.h"
 #include "v4l2_capture.h"
 
 
