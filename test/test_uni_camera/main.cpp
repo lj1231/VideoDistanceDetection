@@ -64,7 +64,8 @@ void cleanup(void)
 
 int main()
 {
-    av_log_set_level(AV_LOG_DEBUG);
+    // av_log_set_level(AV_LOG_DEBUG);
+    // av_log_set_level(AV_LOG_ERROR);
 
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
@@ -118,13 +119,35 @@ int main()
         usleep(100000);
     }
 
-    // video_mqtt_destory(mqtt);
-    // video_net_encoder_destory(encoder);
-    // video_process_destroy(process);
-    // video_v4l2_capture_destory(capture);
-    // video_net_capture_destory(capture);
+    // sleep(2);
 
-    // exit(0);
+
+    // if(mqtt)
+    // {
+    //     video_mqtt_destory(mqtt);
+    //     mqtt = NULL;
+    //     printf("???mqtt\n");
+    // }    
+
+    // if (encoder) {
+    //     video_net_encoder_destory(encoder);
+    //     encoder=NULL;
+    //     printf("???encoder\n");
+
+    // }
+
+    // if (process) {
+    //     video_process_destroy(process);
+    //     process = NULL;
+    //     printf("???process\n");
+    // }
+
+    // if (capture) {
+    //     video_net_capture_destory(capture);
+    //     capture = NULL;
+    //     printf("???capture\n");
+
+    // }
 
     return 0;
 }

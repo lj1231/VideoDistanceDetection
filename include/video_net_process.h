@@ -7,8 +7,10 @@
 
 // typedef struct VideoProcessContext VideoProcessContext;
 typedef struct VideoDistance {
+    int64_t id;
     int64_t timestamp;      // 时间戳（毫秒）
-    double displacement;  // X轴位移（像素或实际距离单位）
+    double xplacement;  // X轴位移（像素或实际距离单位）
+    double yplacement;  // X轴位移（像素或实际距离单位）
     char unit[16];          // 单位，如 "mm", "cm", "m", "pixel"
 } VideoDistance;
 
@@ -28,7 +30,15 @@ struct VideoProcessContext
     pthread_mutex_t stats_mutex;
     int is_opened;
 
-    VideoDistance distance;
+    VideoDistance distance[100];
+    int count=0;
+
+    const AVCodec* codec = NULL;
+    AVCodecContext* codec_ctx = NULL;   
+    AVPacket* pkt = NULL;
+    AVFrame* yuv_frame = NULL; 
+    SwsContext* sws_ctx = NULL;
+    AVFrame* bgr_frame = NULL;
 };
 
 

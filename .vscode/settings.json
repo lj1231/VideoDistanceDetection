@@ -93,5 +93,5 @@
         "poll.h": "c",
         "v4l2_capture.h": "c"
     },
-    "cmake.sourceDirectory": "/home/wq/code/VideoDistanceDetection/Linux_x64_SDK/curl-7.27.0/lib"
+    "cmake.sourceDirectory": "/home/firefly/Desktop/code/VideoDistanceDetection/Third_Party_Lib/mqttclient/network/mbedtls/wrapper"
 }

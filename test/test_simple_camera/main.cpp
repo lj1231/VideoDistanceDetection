@@ -29,7 +29,7 @@
 
 
 // 推流配置参数
-#define RTMP_URL "rtmp://122.51.125.235:1935/live/stream123"
+#define RTMP_URL "rtmp://localhost:1935/live/stream123"
 #define VIDEO_WIDTH 640     // 推流图像宽度
 #define VIDEO_HEIGHT 480    // 推流图像高度
 #define FPS 25              // 帧率

@@ -40,33 +40,28 @@ void *mqtt_publish_thread(void *arg)
     msg.qos = (mqtt_qos_t)1;
     msg.payload = (void *)buf;
     while (ctx->is_opened)
-    // while (1)
     {
         if (ctx->process_ctx_ != NULL)
         {
-            printf("ok\n");
-            VideoDistance distance_data;
-            distance_data.displacement = ctx->process_ctx_->distance.displacement;
-            distance_data.timestamp = ctx->process_ctx_->distance.timestamp;
-            strncpy(distance_data.unit, "mm", sizeof(distance_data.unit) - 1);
+            printf("ctx->process_ctx_->count:%d",ctx->process_ctx_->count);
+            if(ctx->process_ctx_->count>0)
+            {
+                VideoDistance distance_data = ctx->process_ctx_->distance[0];
+                sprintf(buf,
+                        "{\"id\":\"123\","
+                        "\"ts\":%lld,"
+                        "\"xplacement\":%lf,"
+                        "\"yplacement\":%lf"
+                        "}",
+                        distance_data.timestamp,
+                        distance_data.xplacement,
+                        distance_data.yplacement);
+                mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
+            }
 
-            sprintf(buf,
-                    "{\"id\":\"123\",\"version\":\"1.0\","
-                    "\"timestamp\":%lld,"
-                    "\"params\":{"
-                    "\"displacement\":{"
-                    "\"value\":%.2f,"
-                    "\"unit\":\"%s\""
-                    "}"
-                    "}}",
-                    distance_data.timestamp,
-                    distance_data.displacement,
-                    distance_data.unit);
-
-            mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
         }
 
-        sleep(2);
+        sleep(1);
     }
 
     return NULL;
@@ -232,10 +227,10 @@ int video_mqtt_init(VideoMQTTContext *ctx)
 
     ctx->client = mqtt_lease();
 
-    //  Username "MQTT3"
+    //  Username "MQTT2"
     //  Password "123456"
     //  Clientid "mqttx_3bd29b3d"
-    strcpy(ctx->Username, "MQTT3");
+    strcpy(ctx->Username, "MQTT2");
     strcpy(ctx->Password, "123456");
     strcpy(ctx->Clientid, "mqttx_3bd29b3d");
 
@@ -268,14 +263,6 @@ int video_mqtt_open(VideoMQTTContext *ctx)
     {
         return -1;
     }
-
-    // // 创建接收线程
-    // ret = pthread_create(&ctx->receive_thread, NULL, mqtt_receive_thread, ctx);
-    // if (ret != 0) {
-    //     MQTT_LOG_E("create mqtt publish thread fail");
-    //     mqtt_disconnect(ctx->client);
-    //     return -1;
-    // }
 
     // 消息订阅
     mqtt_subscribe(ctx->client, CAMERA_TOPIC, QOS0, interceptor_handler);

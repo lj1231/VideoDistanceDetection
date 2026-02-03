@@ -1,5 +1,7 @@
 // video_net_capture.h
 #include "video_net_capture.h"
+#include <opencv2/opencv.hpp>
+
 
 extern "C"
 {
@@ -53,79 +55,89 @@ extern "C"
 
 struct VideoNetCaptureContext* capture_ctx = NULL;
 
+static int capture_start = 0;
 
-// 视频回调函数
-// void RealPlayHandleFrameGetNew(int32_t lRealHandle, int iDataType, BYTE cFrameType, BYTE cFrameRate, BYTE *pFrameBuf, unsigned int iFrameSize, uint32_t lTimeStamp, void *pUser)
-// {
-//     VideoNetCaptureContext *ctx = (VideoNetCaptureContext *)pUser;
-//     if (iDataType == AUDIO_REQUEST)
-//     {
-//         printf("lRealHandle: %d get audio data length: %d frameType: %d\n", lRealHandle, iFrameSize, cFrameType);
-//         // fwrite(pFrameBuf, iFrameSize, 1, pfile);
-//     }
-//     else if (iDataType == VIDEO_REQUEST)
-//     {
-//         printf("lRealHandle: %d get video data length: %d frameType: %d frameRate: %d timeStamp: %ld\n", lRealHandle, iFrameSize, cFrameType, cFrameRate, lTimeStamp);
-
-//         ImageFrame frame;
-//         frame.data = pFrameBuf;
-//         frame.timestamp = lTimeStamp;
-//         frame.size = iFrameSize;
-//         frame.width = 2592;
-//         frame.height = 1944;
-//         frame.avframe = NULL;
-//         frame.frame_number = ctx->frame_number;
-//         ctx->frame_number++;
-
-//         // 推送到输出缓冲区
-//         if (ctx->output_buffer)
-//         {
-//             // printf("%d\n", ctx->output_buffer->count);
-//             buffer_push(ctx->output_buffer, frame);
-//         }
-//     }
-// }
-
-
-
-static void UNIV_CALLBACK OnException(uint32_t event, uint64_t userID) {
-    switch (event) {
-    case EXCEPTION_KEEP_ALIVE: { // 保活失败，设备断开连接
-        printf("userid[%" PRIx64 "] keepalive failed, need relogin\n", userID);
-    } break;
-    case EXCEPTION_SESSION_CLOSE: { // 会话断开连接
-        printf("session[%" PRIx64 "] closed\n", userID);
-    } break;
-    default:
-        break;
-    }
-}
 
 static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle, uint8_t dataType, uint8_t* pData, uint32_t dataSize) 
 {
-    printf("码流回调：句柄[%" PRIx64 "] 数据类型[%c] 大小[%u]\n", playHandle, dataType, dataSize);
-    // static FILE* fp;
-    // if (!fp) {
-    //     fp = fopen("record.h264", "wb+");
-    // }
-    // if (fp) {
-    //     fwrite(pData, dataSize, 1, fp);
-    // } else {
-    //     sprintf((char*)stderr, "create file failed!!!\n");
+
+    if(dataType == 'I')
+    {
+        // printf("码流回调：句柄[%" PRIx64 "] 数据类型[%c] 大小[%u]\n", playHandle, dataType, dataSize);
+
+        ImageFrame frame;
+        memset(&frame, 0, sizeof(ImageFrame));
+
+        if (dataSize > 0 && pData != NULL) {
+            frame.data = (unsigned char*)malloc(dataSize);
+            if (frame.data == NULL) { 
+                printf("码流回调：malloc frame.data失败，大小[%u]\n", dataSize);
+                return; 
+            }
+            memcpy(frame.data, pData, dataSize);
+        } else {
+            printf("码流回调：无效数据，pData=NULL或dataSize=0\n");
+            return;
+        }
+
+        // frame.data = (unsigned char*)pData;
+        // frame.timestamp = pData->pts;
+        frame.size = dataSize;
+        frame.width = 1280;
+        frame.height = 720;
+        frame.avframe = NULL;
+        frame.frame_number = capture_ctx->frame_number;
+        capture_ctx->frame_number++;
+
+        if (capture_ctx->output_buffer)
+        {
+            buffer_push(capture_ctx->output_buffer, frame);
+        }
+        
+        capture_start=1;
+    }
+
+    // if(pData!=NULL)
+    // {
+    //     free(pData);
     // }
 
-    if(dataType == 'P')
+    if( capture_start==1&&dataType == 'P')
     {
-        printf("image\n");
-    }
+        // printf("码流回调：句柄[%" PRIx64 "] 数据类型[%c] 大小[%u]\n", playHandle, dataType, dataSize);
+        ImageFrame frame;
+        memset(&frame, 0, sizeof(ImageFrame));
+
+        if (dataSize > 0 && pData != NULL) {
+            frame.data = (unsigned char*)malloc(dataSize);
+            if (frame.data == NULL) { 
+                printf("码流回调：malloc frame.data失败，大小[%u]\n", dataSize);
+                return; 
+            }
+            memcpy(frame.data, pData, dataSize);
+        } else {
+            printf("码流回调：无效数据，pData=NULL或dataSize=0\n");
+            return;
+        }
+        // frame.timestamp = pData->pts;
+        frame.size = dataSize;
+        frame.width = 1280;
+        frame.height = 720;
+        frame.avframe = NULL;
+        frame.frame_number = capture_ctx->frame_number;
+        capture_ctx->frame_number++;
+
+        // 推送到输出缓冲区
+        if (capture_ctx->output_buffer)
+        {
+            // printf("%d\n", ctx->output_buffer->count);
+            buffer_push(capture_ctx->output_buffer, frame);
+        }       
+    }    
 }
 
 static void UNIV_CALLBACK OnSnapData(uint64_t snapHandle, uint8_t dataType, UNIV_DEV_SNAP_DATA* pData, uint32_t dataSize) {
-    printf("抓图回调：句柄[%" PRIx64 "] 宽[%hd] 高[%hd] 大小[%u] pts[%" PRIu64 "]\n", snapHandle, pData->width, pData->height, pData->dataSize, pData->pts);
-    // static int cnt = 0;
-    // char name[100];
-    // snprintf(name, sizeof(name), "%d_%d.jpg", dataType, cnt++);
-    // write_file(name, pData->data, pData->dataSize);
+    // printf("抓图回调：句柄[%" PRIx64 "] 宽[%hd] 高[%hd] 大小[%u] pts[%" PRIu64 "]\n", snapHandle, pData->width, pData->height, pData->dataSize, pData->pts);
 
     ImageFrame frame;
     frame.data = (unsigned char*)pData->data;
@@ -138,12 +150,9 @@ static void UNIV_CALLBACK OnSnapData(uint64_t snapHandle, uint8_t dataType, UNIV
     capture_ctx->frame_number++;
 
     // 推送到输出缓冲区
-    if (capture_ctx->output_buffer)
-    {
-        // printf("%d\n", ctx->output_buffer->count);
+    if (capture_ctx->output_buffer){
         buffer_push(capture_ctx->output_buffer, frame);
     }
-
 }
 
 
@@ -153,8 +162,7 @@ VideoNetCaptureContext *video_net_capture_create(void)
     VideoNetCaptureContext *ctx = (VideoNetCaptureContext *)calloc(1, sizeof(VideoNetCaptureContext));
     capture_ctx=ctx;
 
-    if (ctx == NULL)
-    {
+    if (ctx == NULL){
         return NULL;
     }
 
@@ -184,15 +192,8 @@ int video_net_capture_init(VideoNetCaptureContext *ctx, const VideoCaptureConfig
     // 2. 初始化网络配置
     printf("SDK Version [%s]\n", UNIV_SDK_GetVersion());
     int32_t ret = UNIV_SDK_Init();
-    UNIV_SDK_SetLogLevel(2);
-
     printf("SDK Init retCode [%d]\n", ret);
-
-    // if (!UNIV_SDK_Init())
-    // {
-    //     printf(" 初始化网络库失败！\n");
-    // }
-    // ctx->callback = RealPlayHandleFrameGetNew;
+    UNIV_SDK_SetLogLevel(2);
 
     memset(&ctx->dev, 0, sizeof(ctx->dev));
     strncpy(ctx->dev.ip, ctx->config.ip, sizeof(ctx->dev.ip));
@@ -206,8 +207,7 @@ int video_net_capture_init(VideoNetCaptureContext *ctx, const VideoCaptureConfig
 // 设置输出缓冲区
 void capture_set_output_buffer(VideoNetCaptureContext *ctx, PipelineBuffer *buffer)
 {
-    if (!ctx)
-    {
+    if (!ctx){
         return;
     }
 
@@ -219,8 +219,6 @@ void capture_set_output_buffer(VideoNetCaptureContext *ctx, PipelineBuffer *buff
 
 VideoResult video_net_capture_open(VideoNetCaptureContext *ctx)
 {
-    long lLastErr;
-
     int32_t ret;
 
     // 1. 相机登录
@@ -238,50 +236,54 @@ VideoResult video_net_capture_open(VideoNetCaptureContext *ctx)
         printf("启动时间[%s]\n", cfg.startTime);
     }
 
-    // UNIV_DEV_VIDEO_ENC_PARAM video_cfg = {0};
-    // if (!UNIV_DEV_GetConfig(ctx->userID, UNIV_CFG_VIDEO_ENCODE, &video_cfg, sizeof(video_cfg))) {
-    //     printf("视频编码类型[%d]\n", video_cfg.videoEncType);
-    // }
-    // video_cfg.videoEncType = 2;
-    // printf("视频编码类型[%d]\n", video_cfg.videoEncType);
+    int mode = 1;
+    if(mode == 0)
+    {
+        // 获取配置
+        UNIV_DEV_SNAP_PARAM snap_cfg;
+        memset(&snap_cfg, 0, sizeof(snap_cfg));
+        ret = UNIV_DEV_GetConfig(ctx->userID, UNIV_CFG_SNAP, &snap_cfg, sizeof(snap_cfg));
+        printf("抓图配置:\n获取配置[%d]\n", ret);
 
-    // ret = UNIV_DEV_SetConfig(ctx->userID, UNIV_CFG_VIDEO_ENCODE, &video_cfg, sizeof(video_cfg));
-    // printf("ret=%d\n", ret);
+        // 设置配置
+        snap_cfg.fps = ctx->config.frame_rate;
+        snap_cfg.resolution.width = ctx->config.width;
+        snap_cfg.resolution.height = ctx->config.height;
+        snap_cfg.quality = 60;
+        ret = UNIV_DEV_SetConfig(ctx->userID, UNIV_CFG_SNAP, &snap_cfg, sizeof(snap_cfg));
+        printf("设置配置[%d]\n", ret);
 
-    // if (!UNIV_DEV_GetConfig(ctx->userID, UNIV_CFG_VIDEO_ENCODE, &video_cfg, sizeof(video_cfg))) {
-    //     printf("视频编码类型[%d]\n", video_cfg.videoEncType);
-    // }
-    
-    // // uint64_t playHandle;
-    // ret = UNIV_DEV_RealPlay(ctx->userID, 0, MAIN, (UNIV_RealDataCallBack)OnRealplayData, &ctx->playHandle);
-    // printf("预览码流[%d] 句柄[%" PRIx64 "]\n", ret, ctx->playHandle);
-    // if (!ret) {
-    //     while ('q' != getchar())
-    //         ;
-    //     ret = UNIV_DEV_StopRealPlay(ctx->playHandle);
-    //     printf("StopRealPlay retCode[%d]\n", ret);
-    //     return VIDEO_ERROR_OPEN_FAILED;
-    // }
+        // 开始抓图
+        ret = UNIV_DEV_StartSnap(ctx->userID, 0, (UNIV_RealDataCallBack)OnSnapData, &ctx->snapHandle);
+    }else if(mode == 1 )
+    {
+        int32_t ret = UNIV_DEV_RealPlay(ctx->userID, 0, MAIN, (UNIV_RealDataCallBack)OnRealplayData, &ctx->playHandle);
+        printf("预览码流[%d] 句柄[%" PRIx64 "]\n", ret, ctx->playHandle);
 
-    UNIV_DEV_SNAP_PARAM snap_cfg;
-    memset(&snap_cfg, 0, sizeof(snap_cfg));
-    
-    // 获取配置
-    ret = UNIV_DEV_GetConfig(ctx->userID, UNIV_CFG_SNAP, &snap_cfg, sizeof(snap_cfg));
-    printf("抓图配置:\n获取配置[%d]\n", ret);
+        UNIV_DEV_VIDEO_ENC_PARAM video_cfg = {0};
+        if (!UNIV_DEV_GetConfig(ctx->userID, UNIV_CFG_VIDEO_ENCODE, &video_cfg, sizeof(video_cfg))) {
+            printf("height[%d]\n", video_cfg.resolution.height);
+            printf("width[%d]\n", video_cfg.resolution.width);
+            printf("videoEncType[%d]\n", video_cfg.videoEncType);
+            printf("videoFrameRate[%d]\n", video_cfg.videoFrameRate);
+            printf("streamSmooth[%d]\n", video_cfg.streamSmooth);
+            printf("intervalFrameI[%d]\n", video_cfg.intervalFrameI);
+        }
 
-    // 设置配置
-    snap_cfg.fps = 30;
-    snap_cfg.resolution.width = 1920;
-    snap_cfg.resolution.height = 1080;
-    snap_cfg.quality = 60;
-    ret = UNIV_DEV_SetConfig(ctx->userID, UNIV_CFG_SNAP, &snap_cfg, sizeof(snap_cfg));
-    printf("设置配置[%d]\n", ret);
+        video_cfg.resolution.width=1280;
+        video_cfg.resolution.height=720;
+        video_cfg.videoEncType = 0;
+        video_cfg.videoFrameRate = 30;
+        video_cfg.streamSmooth = 90;
+        video_cfg.intervalFrameI=1;
+        if (!UNIV_DEV_SetConfig(ctx->userID, UNIV_CFG_VIDEO_ENCODE, &video_cfg, sizeof(video_cfg))) {
+            printf("height[%d]\n", video_cfg.resolution.height);
+            printf("width[%d]\n", video_cfg.resolution.width);
+            printf("videoEncType[%d]\n", video_cfg.videoEncType);
+            printf("videoFrameRate[%d]\n", video_cfg.videoFrameRate);
+        }     
 
-    // 开始抓图
-    // ret = UNIV_DEV_RealPlay(ctx->userID, 0, MAIN, (UNIV_RealDataCallBack)OnRealplayData, &ctx->playHandle);
-
-    ret = UNIV_DEV_StartSnap(ctx->userID, 0, (UNIV_RealDataCallBack)OnSnapData, &ctx->snapHandle);
+    }
 
     // 4. 设置打开标志位
     ctx->is_opened = 1;
@@ -291,21 +293,21 @@ VideoResult video_net_capture_open(VideoNetCaptureContext *ctx)
 
 VideoResult video_net_capture_close(VideoNetCaptureContext *ctx)
 {
-    long lLastErr;
     int32_t ret;
 
     // 1. 停止视频传输
-    // ret = UNIV_DEV_StopRealPlay(ctx->playHandle);
-    // printf("StopRealPlay retCode[%d]\n", ret);
+    ret = UNIV_DEV_StopRealPlay(ctx->playHandle);
+    printf("StopRealPlay retCode[%d]\n", ret);
 
-    ret = UNIV_DEV_StopSnap(ctx->snapHandle);
-    printf("StopSnap retCode[%d]\n", ret);
 
+    // ret = UNIV_DEV_StopSnap(ctx->snapHandle);
+    // printf("StopSnap retCode[%d]\n", ret);
 
     // 2. 注销相机
-    // NET_IPC_Logout(ctx->lLoginID);
     ret = UNIV_DEV_Logout(ctx->userID);
     printf("Logout retCode [%d]\n", ret);
+
+    // avcodec_free_context(&ctx->codec_ctx);
 
     ctx->is_opened = 0;
 
@@ -314,8 +316,7 @@ VideoResult video_net_capture_close(VideoNetCaptureContext *ctx)
 
 VideoResult video_net_capture_destory(VideoNetCaptureContext *ctx)
 {
-    if (ctx == NULL)
-    {
+    if (ctx == NULL){
         return VIDEO_ERROR_INVALID_PARAM;
     }
 
@@ -326,18 +327,10 @@ VideoResult video_net_capture_destory(VideoNetCaptureContext *ctx)
 
     video_net_capture_close(ctx);
 
-    // if (!NET_IPC_Cleanup())
-    // {
-    //     // video_log(LOG_LEVEL_ERROR, "NET_IPC_Cleanup error");
-    //     // video_set_log_level(LOG_LEVEL_INFO);
-    //     return VIDEO_ERROR_NET;
-    // }
-
     UNIV_SDK_Cleanup();
     printf("SDK CleanUp\n");
 
     capture_ctx = NULL;
-
     free(ctx);
 
     return VIDEO_SUCCESS;
@@ -346,8 +339,7 @@ VideoResult video_net_capture_destory(VideoNetCaptureContext *ctx)
 //
 int video_net_capture_is_open(VideoNetCaptureContext *ctx)
 {
-    if (!ctx)
-    {
+    if (!ctx){
         return VIDEO_ERROR_INVALID_PARAM;
     }
 

@@ -13,7 +13,12 @@ void process_image_c(const char* filename);
 
 void process_image_frame(VideoProcessContext* ctx, ImageFrame* frame);
 
-void process_image_frame_distance(VideoProcessContext* ctx, ImageFrame* frame, double *distance);
+int process_image_frame_distance(VideoProcessContext* ctx, 
+                                ImageFrame* frame, 
+                                double *x, 
+                                double *y, 
+                                double *z,
+                                int *count);
 
 void process_image_frame_uni(VideoProcessContext* ctx, ImageFrame* frame, double *distance);
 

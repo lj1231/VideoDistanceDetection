@@ -43,9 +43,9 @@ VideoCaptureConfig video_net_uni_capture_config_default(void) {
     strcpy(config.device_name, "/dev/video0");
     strcpy(config.input_format, "v4l2");
 
-    config.width = 1920;
-    config.height = 1080;
-    config.frame_rate = 30;
+    config.width = 1280;
+    config.height = 720;
+    config.frame_rate = 20;
     config.pixel_format = AV_PIX_FMT_YUYV422;
 
     strcpy(config.ip, "192.168.1.68");
@@ -65,8 +65,8 @@ VideoEncoderConfig video_encoder_config_default(void) {
     VideoEncoderConfig config = {0};
 
     strcpy(config.codec_name, "libx264");
-    config.width = 1920;
-    config.height = 1080;
+    config.width = 1280;
+    config.height = 720;
     config.bit_rate = 2000000;
     config.frame_rate = 5;
     config.gop_size = 10;
@@ -82,7 +82,7 @@ StreamPublisherConfig publisher_config_default(void) {
     StreamPublisherConfig config = {0};
 
     strcpy(config.output_url, "rtmp://localhost:1935/live/camera");
-    // strcpy(config.output_url, "rtmp://122.51.125.235:1935/live/stream123");
+    // strcpy(config.output_url, "rtmp://localhost:1935/live/stream123");
     strcpy(config.format, "flv");
 
     config.timeout = 30000;
