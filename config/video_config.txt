@@ -1,0 +1,14 @@
+stream                 : 0
+streamType             : 1
+videoEncType           : 0
+videoEncH264Complexity : 1
+enableSvc              : 0
+videoEncH265Complexity : 1
+width       : 1280
+height      : 720
+videoFrameRate         : 25
+intervalFrameI         : 1
+videoBitrate           : 4096
+bitrateType            : 0
+picQuality             : 3
+streamSmooth           : 90

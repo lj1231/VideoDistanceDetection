@@ -17,7 +17,6 @@ struct VideoMQTTContext
     pthread_t publish_thread; // 发布线程
     pthread_t receive_thread; // 接收线程
 
-    VideoV4l2CaptureContext *camera_ctx_;
     VideoNetCaptureContext *unicamera_ctx_;
     VideoProcessContext *process_ctx_;
 
@@ -43,7 +42,7 @@ void *mqtt_publish_thread(void *arg)
     {
         if (ctx->process_ctx_ != NULL)
         {
-            printf("ctx->process_ctx_->count:%d",ctx->process_ctx_->count);
+            printf("mqtt ctx->process_ctx_->count:%d\n",ctx->process_ctx_->count);
             if(ctx->process_ctx_->count>0)
             {
                 VideoDistance distance_data = ctx->process_ctx_->distance[0];
@@ -57,11 +56,12 @@ void *mqtt_publish_thread(void *arg)
                         distance_data.xplacement,
                         distance_data.yplacement);
                 mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
+                printf("xplacement:%lf\n",distance_data.xplacement);
+                printf("yplacement:%lf\n",distance_data.yplacement);
             }
-
         }
 
-        sleep(1);
+        usleep(500000);
     }
 
     return NULL;
@@ -213,10 +213,7 @@ VideoMQTTContext *video_mqtt_create(void)
     {
         return NULL;
     }
-
     memset(ctx, 0, sizeof(VideoMQTTContext));
-
-    ctx->camera_ctx_ = NULL;
 
     return ctx;
 }
@@ -266,7 +263,6 @@ int video_mqtt_open(VideoMQTTContext *ctx)
 
     // 消息订阅
     mqtt_subscribe(ctx->client, CAMERA_TOPIC, QOS0, interceptor_handler);
-
     g_mqtt_ctx = ctx;
 
     ctx->is_opened = 1;
@@ -293,12 +289,6 @@ void video_mqtt_destory(VideoMQTTContext *ctx)
 {
     video_mqtt_close(ctx);
 }
-
-int video_mqtt_set_camera_ctx(VideoMQTTContext *ctx, VideoV4l2CaptureContext *camera_ctx)
-{
-    ctx->camera_ctx_ = camera_ctx;
-}
-
 
 int video_mqtt_set_unicamera_ctx(VideoMQTTContext *ctx, VideoNetCaptureContext *unicamera_ctx_)
 {

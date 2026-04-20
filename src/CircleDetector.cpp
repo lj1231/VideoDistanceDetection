@@ -19,16 +19,16 @@ void CircleMarkerDetector::setMarkerRadius(double radius) {
 }
 
 cv::Mat CircleMarkerDetector::preprocessImage(const cv::Mat& image) {
-    cv::Mat gray;
-    if (image.channels() == 3) {
-        cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    }
-    else {
-        gray = image.clone();
-    }
+    // cv::Mat gray;
+    // if (image.channels() == 3) {
+    //     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    // }
+    // else {
+    //     gray = image.clone();
+    // }
 
     cv::Mat blurred;
-    cv::GaussianBlur(gray, blurred,
+    cv::GaussianBlur(image, blurred,
         cv::Size(params_.gaussian_kernel_size, params_.gaussian_kernel_size), 0);
     return blurred;
 }
@@ -525,61 +525,239 @@ std::vector<CirclePose> CircleMarkerDetector::estimatePose(const cv::RotatedRect
     return solvePoseFromEllipse(ellipse, radius);
 }
 
+// std::vector<DetectedMarker> CircleMarkerDetector::detect(const cv::Mat& image) {
+//     std::vector<DetectedMarker> markers;
+
+//     // Ԥ����
+
+//     if (image.channels() == 3) {
+//         cv::cvtColor(image, gray_image_, cv::COLOR_BGR2GRAY);
+//     } else {
+//         gray_image_ = image;  // 不clone，直接引用
+//     }
+
+//     cv::Mat preprocessed = preprocessImage(image);
+
+//     // ����Ҷ�ͼ���ڱ�����б�
+//     if (image.channels() == 3) {
+//         cv::cvtColor(image, gray_image_, cv::COLOR_BGR2GRAY);
+//     }
+//     else {
+//         gray_image_ = image.clone();
+//     }
+
+//     // ��Ե���
+//     cv::Mat edges = extractEdges(preprocessed);
+
+//     // ������ȡ
+//     std::vector<std::vector<cv::Point>> contours;
+//     std::vector<cv::Vec4i> hierarchy;
+//     cv::findContours(edges, contours, hierarchy, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+
+//     int marker_id = 0;
+//     for (const auto& contour : contours) {
+//         if ((int)contour.size() < params_.min_contour_points) continue;
+
+//         bool fit_success = false;
+//         cv::RotatedRect ellipse = fitEllipseFromContour(contour, fit_success);
+//         if (!fit_success) continue;
+
+//         // ����������
+//         double fit_error = calcEllipseFitError(contour, ellipse);
+
+//         // ��֤��Բ
+//         if (!validateEllipse(ellipse, fit_error)) continue;
+
+//         // ������б�(��ѡ)
+//         if (params_.check_coding_dot && !isCodingDot(ellipse)) continue;
+
+//         // ������־��
+//         DetectedMarker marker;
+//         marker.id = marker_id++;
+//         marker.ellipse = ellipse;
+//         marker.center = ellipse.center;
+//         marker.major_axis = std::max(ellipse.size.width, ellipse.size.height);
+//         marker.minor_axis = std::min(ellipse.size.width, ellipse.size.height);
+//         marker.axis_ratio = marker.minor_axis / marker.major_axis;
+//         marker.fit_error = fit_error;
+//         marker.is_valid = true;
+
+//         markers.push_back(marker);
+//     }
+
+//     return markers;
+// }
+
+
 std::vector<DetectedMarker> CircleMarkerDetector::detect(const cv::Mat& image) {
     std::vector<DetectedMarker> markers;
 
-    // Ԥ����
-    cv::Mat preprocessed = preprocessImage(image);
+    using Clock = std::chrono::high_resolution_clock;
+    using Us    = std::chrono::microseconds;
+    auto elapsed = [](auto t0) {
+        return std::chrono::duration_cast<Us>(Clock::now() - t0).count();
+    };
 
-    // ����Ҷ�ͼ���ڱ�����б�
+    // =========================================
+    // 1. 预处理
+    // =========================================
+    auto t0 = Clock::now();
     if (image.channels() == 3) {
         cv::cvtColor(image, gray_image_, cv::COLOR_BGR2GRAY);
+    } else {
+        gray_image_ = image;  // 不clone，直接引用
     }
-    else {
-        gray_image_ = image.clone();
-    }
+    cv::Mat preprocessed = preprocessImage(gray_image_);
+    long us_preprocess = elapsed(t0);
 
-    // ��Ե���
+    // =========================================
+    // 2. 灰度图转换
+    // =========================================
+    t0 = Clock::now();
+    // if (image.channels() == 3)
+    //     cv::cvtColor(image, gray_image_, cv::COLOR_BGR2GRAY);
+    // else
+    //     gray_image_ = image;
+    long us_gray = elapsed(t0);
+
+    // =========================================
+    // 3. Canny 边缘检测
+    // =========================================
+    t0 = Clock::now();
     cv::Mat edges = extractEdges(preprocessed);
+    long us_canny = elapsed(t0);
 
-    // ������ȡ
+    // =========================================
+    // 4. 轮廓提取
+    // =========================================
+    t0 = Clock::now();
     std::vector<std::vector<cv::Point>> contours;
     std::vector<cv::Vec4i> hierarchy;
-    cv::findContours(edges, contours, hierarchy, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+    cv::findContours(edges, contours, hierarchy,
+                     cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+    long us_find_contours = elapsed(t0);
+
+    // =========================================
+    // 5. 椭圆拟合循环（逐个统计）
+    // =========================================
+    long us_fit_total      = 0;  // fitEllipseFromContour 累计
+    long us_error_total    = 0;  // calcEllipseFitError 累计
+    long us_validate_total = 0;  // validateEllipse 累计
+    long us_coding_total   = 0;  // isCodingDot 累计
+
+    int cnt_contour_total  = 0;  // 参与处理的轮廓数
+    int cnt_fit_pass       = 0;  // 拟合成功数
+    int cnt_validate_pass  = 0;  // 验证通过数
+    int cnt_coding_pass    = 0;  // 编码点检测通过数
+
+    auto t_loop = Clock::now();
 
     int marker_id = 0;
     for (const auto& contour : contours) {
         if ((int)contour.size() < params_.min_contour_points) continue;
+        cnt_contour_total++;
 
+        // ---- fitEllipseFromContour ----
+        t0 = Clock::now();
         bool fit_success = false;
         cv::RotatedRect ellipse = fitEllipseFromContour(contour, fit_success);
+        us_fit_total += elapsed(t0);
         if (!fit_success) continue;
+        cnt_fit_pass++;
 
-        // ����������
+        // ---- calcEllipseFitError ----
+        t0 = Clock::now();
         double fit_error = calcEllipseFitError(contour, ellipse);
+        us_error_total += elapsed(t0);
 
-        // ��֤��Բ
-        if (!validateEllipse(ellipse, fit_error)) continue;
+        // ---- validateEllipse ----
+        t0 = Clock::now();
+        bool valid = validateEllipse(ellipse, fit_error);
+        us_validate_total += elapsed(t0);
+        if (!valid) continue;
+        cnt_validate_pass++;
 
-        // ������б�(��ѡ)
-        if (params_.check_coding_dot && !isCodingDot(ellipse)) continue;
+        // ---- isCodingDot（可选）----
+        if (params_.check_coding_dot) {
+            t0 = Clock::now();
+            bool is_coding = isCodingDot(ellipse);
+            us_coding_total += elapsed(t0);
+            if (!is_coding) continue;
+            cnt_coding_pass++;
+        }
 
-        // ������־��
+        // ---- 构建 marker ----
         DetectedMarker marker;
-        marker.id = marker_id++;
-        marker.ellipse = ellipse;
-        marker.center = ellipse.center;
+        marker.id         = marker_id++;
+        marker.ellipse    = ellipse;
+        marker.center     = ellipse.center;
         marker.major_axis = std::max(ellipse.size.width, ellipse.size.height);
         marker.minor_axis = std::min(ellipse.size.width, ellipse.size.height);
         marker.axis_ratio = marker.minor_axis / marker.major_axis;
-        marker.fit_error = fit_error;
-        marker.is_valid = true;
-
+        marker.fit_error  = fit_error;
+        marker.is_valid   = true;
         markers.push_back(marker);
     }
 
+    long us_loop_total = elapsed(t_loop);
+
+    // =========================================
+    // 打印详细报告
+    // =========================================
+    long us_total = us_preprocess + us_gray + us_canny
+                  + us_find_contours + us_loop_total;
+
+    // 计算各阶段占比
+    auto pct = [&](long us) -> float {
+        return (us_total > 0) ? (100.0f * us / us_total) : 0.0f;
+    };
+
+    printf("\n");
+    printf("┌─────────────────────────────────────────────────────────┐\n");
+    printf("│                  detect() 耗时分析报告                   │\n");
+    printf("├─────────────────────────────────────────────────────────┤\n");
+    printf("│  图像尺寸    : %d x %d                                   \n",
+           image.cols, image.rows);
+    printf("│  轮廓总数    : %-5zu  参与拟合: %-5d                     \n",
+           contours.size(), cnt_contour_total);
+    printf("│  拟合成功    : %-5d  验证通过: %-5d  最终标记: %-5d     \n",
+           cnt_fit_pass, cnt_validate_pass, (int)markers.size());
+    printf("├──────────────────┬────────────┬──────────┬──────────────┤\n");
+    printf("│  阶段            │  耗时(us)  │  耗时ms  │  占比        │\n");
+    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    printf("│  预处理(高斯等)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_preprocess,    us_preprocess    / 1000.0f, pct(us_preprocess));
+    printf("│  灰度转换        │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_gray,          us_gray          / 1000.0f, pct(us_gray));
+    printf("│  Canny边缘       │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_canny,         us_canny         / 1000.0f, pct(us_canny));
+    printf("│  findContours    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_find_contours, us_find_contours / 1000.0f, pct(us_find_contours));
+    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    printf("│  椭圆循环(合计)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_loop_total,    us_loop_total    / 1000.0f, pct(us_loop_total));
+    printf("│  ├ fitEllipse    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_fit_total,     us_fit_total     / 1000.0f, pct(us_fit_total));
+    printf("│  ├ calcFitError  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_error_total,   us_error_total   / 1000.0f, pct(us_error_total));
+    printf("│  ├ validateEllip │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_validate_total,us_validate_total/ 1000.0f, pct(us_validate_total));
+    if (params_.check_coding_dot) {
+    printf("│  └ isCodingDot   │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+           us_coding_total,  us_coding_total  / 1000.0f, pct(us_coding_total));
+    }
+    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    printf("│  ★ detect总耗时  │ %8ld   │ %6.2f   │  100.0 %%    │\n",
+           us_total,         us_total         / 1000.0f);
+    printf("│  ★ 理论最大帧率  │            │          │  %6.1f fps  │\n",
+           1000000.0f / us_total);
+    printf("└──────────────────┴────────────┴──────────┴──────────────┘");
+    printf("");
+
     return markers;
 }
+
+
 
 std::vector<DetectedMarker> CircleMarkerDetector::detectAndEstimatePose(const cv::Mat& image) {
     // �ȼ����Բ

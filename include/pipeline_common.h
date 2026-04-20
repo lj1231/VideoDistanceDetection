@@ -34,7 +34,8 @@ typedef struct {
     ImageFormat format;
     unsigned char* data;
     size_t size;
-    long long timestamp;
+    // long long timestamp;
+    uint64_t timestamp;
     int frame_number;
     AVFrame* avframe;
     AVPacket **packets;

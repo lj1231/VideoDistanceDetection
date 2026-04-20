@@ -1,8 +1,8 @@
 #!/bin/bash
 
 echo "启动nginx服务器..."
-sudo /usr/local/nginx/sbin/nginx
-sleep 2
+# sudo /usr/local/nginx/sbin/nginx
+# sleep 2
 
 echo "启动推流端..."
 ./build/test &

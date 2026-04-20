@@ -9,11 +9,8 @@
 #include <time.h>
 #include "mqttclient.h"
 
-#include "video_v4l2_capture.h"
 #include "video_net_capture.h"
 #include "video_net_process.h"
-#include "v4l2_capture.h"
-
 
 // 位移数据结构
 typedef struct {
@@ -53,7 +50,7 @@ int video_mqtt_open(VideoMQTTContext* ctx);
 void video_mqtt_close(VideoMQTTContext* ctx);
 void video_mqtt_destory(VideoMQTTContext* ctx);
 
-int video_mqtt_set_camera_ctx(VideoMQTTContext* ctx, VideoV4l2CaptureContext * camera_ctx);
+// int video_mqtt_set_camera_ctx(VideoMQTTContext* ctx, VideoV4l2CaptureContext * camera_ctx);
 int video_mqtt_set_unicamera_ctx(VideoMQTTContext* ctx, VideoNetCaptureContext * unicamera_ctx_);
 int video_mqtt_set_process_ctx(VideoMQTTContext* ctx, VideoProcessContext * process_ctx);
 

@@ -1,17 +1,10 @@
 #include "video_net_process.h"
 #include "image_process.h"
 
-#include <sys/time.h>  // 必须的，包含 struct timeval 和 gettimeofday
-#include <unistd.h>    // 可选的，但通常需要用于其他系统调用
-#include <stdint.h>    // 为了 int64_t 类型
+#include <sys/time.h> 
+#include <unistd.h> 
+#include <stdint.h> 
 
-
-// 获取当前时间戳（毫秒）
-int64_t get_current_timestamp_ms(void) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
-}
 
 VideoProcessContext *video_process_create(int worker_count)
 {
@@ -30,6 +23,52 @@ VideoProcessContext *video_process_create(int worker_count)
     return ctx;
 }
 
+int video_process_init(VideoProcessContext *ctx)
+{
+    if (!ctx)
+    {
+        return VIDEO_ERROR_INVALID_PARAM;
+    }
+
+    ctx->decoder_config = decoder_params_config_load("../../../config/decoder_config.txt");
+
+    // 初始化 H.264 解码器
+    ctx->codec = avcodec_find_decoder_by_name("h264_rkmpp");
+
+    ctx->codec_ctx = avcodec_alloc_context3(ctx->codec);
+    if (!ctx->codec || !ctx->codec_ctx)
+    {
+        avcodec_free_context(&ctx->codec_ctx);
+    }
+
+    // 配置解码器参数
+    ctx->codec_ctx->width = ctx->decoder_config.width;
+    ctx->codec_ctx->height = ctx->decoder_config.height;
+    ctx->codec_ctx->coded_width = ctx->decoder_config.width;
+    ctx->codec_ctx->coded_height = ctx->decoder_config.height;
+    ctx->codec_ctx->pix_fmt = AV_PIX_FMT_NONE;
+    ctx->codec_ctx->codec_id = AV_CODEC_ID_H264;
+
+    // rkmpp 专用参数（通过 AVOption 设置）
+    AVDictionary *opts = NULL;
+    av_dict_set(&opts, "disable_error", "1", 0); // 容错模式
+    av_dict_set(&opts, "fast_parse", "1", 0);    // 快速解析
+
+    // 打开解码器
+    if (avcodec_open2(ctx->codec_ctx, ctx->codec, &opts) < 0)
+    {
+        avcodec_free_context(&ctx->codec_ctx);
+    }
+
+    // 初始化格式转换器（NV12 → BGR24）
+    ctx->sws_ctx = sws_getContext(
+        ctx->decoder_config.width, ctx->decoder_config.height, AV_PIX_FMT_NV12,  // 源格式
+        ctx->decoder_config.width, ctx->decoder_config.height, AV_PIX_FMT_BGR24, // 目标格式
+        SWS_BILINEAR, NULL, NULL, NULL);
+
+    return 0;
+}
+
 VideoResult video_process_destroy(VideoProcessContext *ctx)
 {
     if (!ctx)
@@ -43,12 +82,11 @@ VideoResult video_process_destroy(VideoProcessContext *ctx)
     return VIDEO_SUCCESS;
 }
 
-
 // 处理工作线程
 void *process_worker_thread(void *arg)
 {
     VideoProcessContext *ctx = (VideoProcessContext *)arg;
-    int thread_id = *(int *)arg; // 简化处理，实际应该传递线程ID
+    int thread_id = *(int *)arg;
 
     printf("Process worker thread %d started\n", thread_id);
 
@@ -62,19 +100,17 @@ void *process_worker_thread(void *arg)
             double x[100];
             double y[100];
             double z[100];
-            
-            ctx->count = 0;
-            int ret = process_image_frame_distance(ctx, &frame, x, y, z, &ctx->count);
-            printf("ctx->process_ctx_->count:%d",ctx->count);
 
-            if(ret<0)
+            // ctx->count = 0;
+            int ret = process_image_frame_distance(ctx, &frame, x, y, z, &ctx->count);
+            if (ret < 0)
             {
                 continue;
             }
 
-            for(int i=0; i<ctx->count; i++)
+            for (int i = 0; i < ctx->count; i++)
             {
-                ctx->distance[i].timestamp = get_current_timestamp_ms();
+                ctx->distance[i].timestamp = frame.timestamp;
                 ctx->distance[i].xplacement = x[i];
                 ctx->distance[i].yplacement = y[i];
             }
@@ -84,7 +120,6 @@ void *process_worker_thread(void *arg)
             {
                 if (buffer_push(ctx->output_buffer, frame) != 0)
                 {
-                    // 推送失败，释放内存
                     free(frame.data);
                     pthread_mutex_lock(&ctx->stats_mutex);
                     ctx->failed_frames++;
@@ -124,38 +159,6 @@ VideoResult video_process_open(VideoProcessContext *ctx)
         return VIDEO_SUCCESS;
     }
 
-    // 初始化 H.264 解码器
-    ctx->codec = avcodec_find_decoder(AV_CODEC_ID_H264);
-    // ctx->codec = avcodec_find_decoder_by_name("h264_rkmpp");
-    printf("\n!!!!H.264 编码器:%s!\n",ctx->codec->name);
-
-    ctx->codec_ctx = avcodec_alloc_context3(ctx->codec);
-    if (!ctx->codec || !ctx->codec_ctx) {
-        avcodec_free_context(&ctx->codec_ctx);
-    }
-
-    // 配置解码器参数
-    ctx->codec_ctx->width = 1280;
-    ctx->codec_ctx->height = 720;
-    ctx->codec_ctx->pix_fmt = AV_PIX_FMT_YUV420P;  // H.264 解码默认输出 YUV420P
-    ctx->codec_ctx->codec_id = AV_CODEC_ID_H264;
-
-    // 打开解码器
-    if (avcodec_open2(ctx->codec_ctx, ctx->codec, nullptr) < 0) {
-        avcodec_free_context(&ctx->codec_ctx);
-    }
-
-    // ctx->pkt = av_packet_alloc();
-    // ctx->yuv_frame = av_frame_alloc();
-    // ctx->bgr_frame = av_frame_alloc();
-
-    // 初始化格式转换器（YUV420P → BGR24）
-    ctx->sws_ctx = sws_getContext(
-       1280, 720, AV_PIX_FMT_YUV420P,  // 源格式
-        1280, 720, AV_PIX_FMT_BGR24,    // 目标格式（OpenCV 兼容）
-        SWS_BILINEAR, nullptr, nullptr, nullptr                   // 插值算法
-    );
-
     ctx->is_opened = 1;
 
     // 创建多线程
@@ -189,7 +192,7 @@ VideoResult video_process_close(VideoProcessContext *ctx)
         return VIDEO_SUCCESS;
     }
 
-        ctx->is_opened = 0;
+    ctx->is_opened = 0;
 
     // 销毁多线程
     for (int i = 0; i < ctx->worker_count; i++)
@@ -199,9 +202,6 @@ VideoResult video_process_close(VideoProcessContext *ctx)
 
     avcodec_free_context(&ctx->codec_ctx);
     sws_freeContext(ctx->sws_ctx);
-    // av_frame_free(&ctx->bgr_frame);
-    // av_frame_free(&ctx->yuv_frame);
-    // av_packet_free(&ctx->pkt);
 
     ctx->is_opened = 0;
 
