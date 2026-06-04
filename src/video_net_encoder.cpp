@@ -23,6 +23,18 @@ extern "C"
 // 推流地址
 static const char *server_addr = "rtmp://124.222.152.82:1935/live/stream123";
 
+
+static int64_t latency_mono_time_us_encoder(void)
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+static double latency_ms_encoder(int64_t us)
+{
+    return (double)us / 1000.0;
+}
+
 static void print_ffmpeg_error(const char *prefix, int err)
 {
     char errbuf[256] = {0};
@@ -368,9 +380,11 @@ static void *encoder_worker_thread(void *arg)
         }
         frame = latest;
 
-        int64_t now_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()
-        ).count();
+        int64_t now_us = latency_mono_time_us_encoder();
+        double cap_age_before_encode_ms = frame.timestamp > 0
+            ? latency_ms_encoder(now_us - (int64_t)frame.timestamp)
+            : -1.0;
+        int input_q_after_drain = ctx->input_buffer ? buffer_get_count(ctx->input_buffer) : -1;
 
         bool should_encode = false;
 
@@ -395,7 +409,49 @@ static void *encoder_worker_thread(void *arg)
             }
             log_count++;
 
+            int64_t t_write_begin_us = latency_mono_time_us_encoder();
             write_encoded_frame(ctx, frame.avframe);
+            int64_t t_write_end_us = latency_mono_time_us_encoder();
+
+            double write_ms = latency_ms_encoder(t_write_end_us - t_write_begin_us);
+            double cap_age_after_write_ms = frame.timestamp > 0
+                ? latency_ms_encoder(t_write_end_us - (int64_t)frame.timestamp)
+                : -1.0;
+
+            static int encoder_latency_log_count = 0;
+            encoder_latency_log_count++;
+            if ((encoder_latency_log_count % 60) == 0 ||
+                dropped_encode > 1 ||
+                cap_age_after_write_ms > 500.0 ||
+                write_ms > 80.0)
+            {
+                printf("[LAT][encoder] fn=%d pts=%" PRId64 " dropped=%d in_q_after_drain=%d "
+                       "cap_age_before_encode=%.2fms cap_age_after_write=%.2fms write=%.2fms w=%d h=%d\n",
+                       frame.frame_number,
+                       frame.avframe->pts,
+                       dropped_encode,
+                       input_q_after_drain,
+                       cap_age_before_encode_ms,
+                       cap_age_after_write_ms,
+                       write_ms,
+                       frame.avframe->width,
+                       frame.avframe->height);
+                fflush(stdout);
+            }
+        }
+        else
+        {
+            static int encoder_skip_log_count = 0;
+            if ((++encoder_skip_log_count % 120) == 1)
+            {
+                printf("[LAT][encoder][skip] fn=%d dropped=%d should_encode=%d has_avframe=%d cap_age=%.2fms\n",
+                       frame.frame_number,
+                       dropped_encode,
+                       should_encode ? 1 : 0,
+                       frame.avframe ? 1 : 0,
+                       cap_age_before_encode_ms);
+                fflush(stdout);
+            }
         }
 
         image_frame_release(&frame);

@@ -8,8 +8,104 @@
 #include <vector>
 #include <iostream>
 #include <utility>
+#include <sys/time.h>
+#include <time.h>
 
 namespace {
+
+static void make_realtime_timestamp(char *buf, size_t buf_size)
+{
+    if (!buf || buf_size == 0)
+    {
+        return;
+    }
+
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+
+    struct tm tm_now;
+    localtime_r(&tv.tv_sec, &tm_now);
+
+    // 格式：YYYY-MM-DD HH:MM:SS.mmm
+    snprintf(buf, buf_size,
+             "%04d-%02d-%02d %02d:%02d:%02d.%03ld",
+             tm_now.tm_year + 1900,
+             tm_now.tm_mon + 1,
+             tm_now.tm_mday,
+             tm_now.tm_hour,
+             tm_now.tm_min,
+             tm_now.tm_sec,
+             tv.tv_usec / 1000);
+}
+
+
+static uint64_t latency_mono_time_us_cpp(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+}
+
+static double us_to_ms_double(uint64_t us)
+{
+    return (double)us / 1000.0;
+}
+
+static uint64_t safe_elapsed_us(uint64_t begin_us, uint64_t end_us)
+{
+    return (end_us >= begin_us) ? (end_us - begin_us) : 0;
+}
+
+static void draw_realtime_timestamp_top_right(cv::Mat &image)
+{
+    if (image.empty())
+    {
+        return;
+    }
+
+    char timestamp[64] = {0};
+    make_realtime_timestamp(timestamp, sizeof(timestamp));
+
+    const int font_face = cv::FONT_HERSHEY_SIMPLEX;
+    const double font_scale = 1.0;
+    const int thickness = 2;
+    const int margin_right = 16;
+    const int margin_top = 18;
+
+    int baseline = 0;
+    cv::Size text_size = cv::getTextSize(timestamp,
+                                         font_face,
+                                         font_scale,
+                                         thickness,
+                                         &baseline);
+
+    int x = image.cols - text_size.width - margin_right;
+    int y = margin_top + text_size.height;
+    if (x < 5) x = 5;
+    if (y < text_size.height + 5) y = text_size.height + 5;
+
+    cv::Point org(x, y);
+
+    // 先画一层黑色描边/阴影，保证亮背景下红色时间戳仍然清晰。
+    cv::putText(image,
+                timestamp,
+                cv::Point(org.x + 2, org.y + 2),
+                font_face,
+                font_scale,
+                cv::Scalar(0, 0, 0),
+                thickness + 2,
+                cv::LINE_AA);
+
+    // 红色时间戳，BGR=(0,0,255)。
+    cv::putText(image,
+                timestamp,
+                org,
+                font_face,
+                font_scale,
+                cv::Scalar(0, 0, 255),
+                thickness,
+                cv::LINE_AA);
+}
 
 static cv::Mat make_camera_matrix(VideoProcessContext *ctx)
 {
@@ -681,22 +777,54 @@ int process_image_frame_distance(VideoProcessContext *ctx,
         return -1;
     }
 
+    const uint64_t t_total_begin = latency_mono_time_us_cpp();
+    const double capture_age_before_ms = frame->timestamp > 0
+        ? us_to_ms_double(safe_elapsed_us(frame->timestamp, t_total_begin))
+        : -1.0;
+
     cv::Mat img;
+    uint64_t t_decode_begin = latency_mono_time_us_cpp();
     int ret = h264_frame_to_mat_ctx(ctx, frame, img);
+    uint64_t t_decode_end = latency_mono_time_us_cpp();
+
     if (ret < 0)
     {
+        static int decode_fail_log_count = 0;
+        if ((++decode_fail_log_count % 20) == 1)
+        {
+            printf("[LAT][image][decode_fail] fn=%d packet_size=%zu cap_age_before=%.2fms decode=%.2fms ret=%d\n",
+                   frame->frame_number,
+                   frame->size,
+                   capture_age_before_ms,
+                   us_to_ms_double(safe_elapsed_us(t_decode_begin, t_decode_end)),
+                   ret);
+            fflush(stdout);
+        }
         return -1;
     }
 
     if (img.empty())
     {
+        static int empty_img_log_count = 0;
+        if ((++empty_img_log_count % 20) == 1)
+        {
+            printf("[LAT][image][empty] fn=%d packet_size=%zu cap_age_before=%.2fms decode=%.2fms\n",
+                   frame->frame_number,
+                   frame->size,
+                   capture_age_before_ms,
+                   us_to_ms_double(safe_elapsed_us(t_decode_begin, t_decode_end)));
+            fflush(stdout);
+        }
         std::cerr << "解码失败！数据大小：" << std::endl;
         return -1;
     }
 
     cv::Mat result_image;
     std::vector<DetectedMarker> result_markers;
+
+    uint64_t t_detect_begin = latency_mono_time_us_cpp();
     ret = circle_detect_full_then_filter_by_rois(ctx, img, result_image, result_markers);
+    uint64_t t_detect_end = latency_mono_time_us_cpp();
     if (ret != 0)
     {
         result_image = img;
@@ -733,19 +861,55 @@ int process_image_frame_distance(VideoProcessContext *ctx,
 
     *count = write_idx;
 
+    uint64_t t_convert_begin = latency_mono_time_us_cpp();
     if (!result_image.empty())
     {
+        draw_realtime_timestamp_top_right(result_image);
         ret = mat_to_avframe(result_image, &frame->avframe);
     }
     else
     {
+        draw_realtime_timestamp_top_right(img);
         ret = mat_to_avframe(img, &frame->avframe);
     }
+    uint64_t t_convert_end = latency_mono_time_us_cpp();
 
     if (ret != 0)
     {
         std::cerr << "转换失败（错误码：" << ret << ")" << std::endl;
         return -1;
+    }
+
+    const uint64_t t_total_end = latency_mono_time_us_cpp();
+    const double capture_age_after_ms = frame->timestamp > 0
+        ? us_to_ms_double(safe_elapsed_us(frame->timestamp, t_total_end))
+        : -1.0;
+    const double decode_ms = us_to_ms_double(safe_elapsed_us(t_decode_begin, t_decode_end));
+    const double detect_ms = us_to_ms_double(safe_elapsed_us(t_detect_begin, t_detect_end));
+    const double convert_ms = us_to_ms_double(safe_elapsed_us(t_convert_begin, t_convert_end));
+    const double total_ms = us_to_ms_double(safe_elapsed_us(t_total_begin, t_total_end));
+
+    static int image_latency_log_count = 0;
+    image_latency_log_count++;
+
+    // 正常情况下每 50 帧打印一次；如果某一帧明显慢，也立即打印，方便定位突发延迟。
+    if ((image_latency_log_count % 50) == 0 || total_ms > 120.0 || capture_age_after_ms > 500.0)
+    {
+        printf("[LAT][image] fn=%d packet=%zu img=%dx%d cap_age_in=%.2fms cap_age_out=%.2fms "
+               "decode=%.2fms detect_filter=%.2fms draw_ts_convert=%.2fms total=%.2fms markers=%zu count=%d\n",
+               frame->frame_number,
+               frame->size,
+               img.cols,
+               img.rows,
+               capture_age_before_ms,
+               capture_age_after_ms,
+               decode_ms,
+               detect_ms,
+               convert_ms,
+               total_ms,
+               result_markers.size(),
+               (int)(*count));
+        fflush(stdout);
     }
 
     return 0;

@@ -11,4 +11,4 @@ intervalFrameI         : 1
 videoBitrate           : 4096
 bitrateType            : 0
 picQuality             : 3
-streamSmooth           : 0
+streamSmooth           : 90
