@@ -7,35 +7,9 @@
 #include <cstring>
 #include <vector>
 #include <iostream>
-#include <chrono>
-#include <ctime>
+#include <utility>
 
 namespace {
-static void draw_edge_timestamp(cv::Mat &image)
-{
-    if (image.empty())
-    {
-        return;
-    }
-
-    auto now = std::chrono::system_clock::now();
-    std::time_t t = std::chrono::system_clock::to_time_t(now);
-
-    char time_buf[128];
-    std::strftime(time_buf,
-                  sizeof(time_buf),
-                  "EDGE %Y-%m-%d %H:%M:%S",
-                  std::localtime(&t));
-
-    // 画在左下角，避免和相机自带 OSD 时间重叠
-    cv::putText(image,
-                time_buf,
-                cv::Point(30, image.rows - 40),
-                cv::FONT_HERSHEY_SIMPLEX,
-                1.2,
-                cv::Scalar(0, 0, 255),
-                3);
-}
 
 static cv::Mat make_camera_matrix(VideoProcessContext *ctx)
 {
@@ -247,85 +221,138 @@ static void offset_marker_to_full_image(DetectedMarker &marker, const cv::Rect &
     marker.center = marker.ellipse.center;
 }
 
-static int circle_detect_by_rois(VideoProcessContext *ctx,
-                                 const cv::Mat &origin_image,
-                                 cv::Mat &result_image,
-                                 std::vector<DetectedMarker> &selected_markers)
+static std::vector<MeasureROI> copy_active_rois_no_default(VideoProcessContext *ctx)
+{
+    std::vector<MeasureROI> active_rois;
+
+    pthread_mutex_lock(&ctx->roi_mutex);
+    int n = ctx->roi_count;
+    if (n > MAX_MEASURE_ROIS) n = MAX_MEASURE_ROIS;
+    for (int i = 0; i < n; ++i)
+    {
+        if (ctx->rois[i].enabled)
+        {
+            active_rois.push_back(ctx->rois[i]);
+        }
+    }
+    pthread_mutex_unlock(&ctx->roi_mutex);
+
+    return active_rois;
+}
+
+static bool point_in_rect(const cv::Point2f &pt, const cv::Rect &rect)
+{
+    return pt.x >= rect.x && pt.x <= rect.x + rect.width &&
+           pt.y >= rect.y && pt.y <= rect.y + rect.height;
+}
+
+static int circle_detect_full_then_filter_by_rois(VideoProcessContext *ctx,
+                                                  const cv::Mat &origin_image,
+                                                  cv::Mat &result_image,
+                                                  std::vector<DetectedMarker> &selected_markers)
 {
     selected_markers.clear();
     result_image = origin_image.clone();
 
     if (origin_image.empty())
     {
-        std::cerr << "[ROI] 输入图像为空" << std::endl;
+        std::cerr << "[FULL] 输入图像为空" << std::endl;
         return -1;
     }
 
     cv::Mat K = make_camera_matrix(ctx);
     DetectorParams params = make_detector_params(ctx);
+    CircleMarkerDetector detector(K, params);
 
-    // detector_for_roi 仅用于 ROI 小图中的椭圆检测 detect()，不在局部坐标下求位姿。
-    CircleMarkerDetector detector_for_roi(K, params);
-    // detector_for_pose 使用原图相机内参，对恢复到原图坐标系的椭圆求位姿。
-    CircleMarkerDetector detector_for_pose(K, params);
+    // 1. 始终执行全图检测和全图位姿估计。
+    //    这样视频画面可以显示所有椭圆，检测不再受 ROI 裁剪影响。
+    std::vector<DetectedMarker> all_markers = detector.detectAndEstimatePose(origin_image);
 
-    std::vector<MeasureROI> rois = copy_active_rois(ctx, origin_image.cols, origin_image.rows);
+    // 2. 读取前端下发的测点框。注意：这里不再自动生成 P0(full)。
+    //    如果没有测点框，selected_markers 保持为空，后续 MQTT 不会发布位置数据。
+    std::vector<MeasureROI> rois = copy_active_rois_no_default(ctx);
 
-    int output_idx = 0;
+    // 3. 先把测点框画到结果图上，便于前端视频观察。
+    cv::Mat overlay = origin_image.clone();
+    std::vector<std::pair<MeasureROI, cv::Rect>> valid_rois;
+    valid_rois.reserve(rois.size());
     for (const auto &roi : rois)
     {
-        if (output_idx >= MAX_DISTANCE_RESULTS) break;
-
         cv::Rect rect = roi_to_rect(roi, origin_image.cols, origin_image.rows);
         if (rect.width < 5 || rect.height < 5)
         {
             continue;
         }
-
-        cv::rectangle(result_image, rect, cv::Scalar(255, 0, 255), 2);
+        valid_rois.push_back(std::make_pair(roi, rect));
+        cv::rectangle(overlay, rect, cv::Scalar(255, 0, 255), 2);
         std::string roi_text = "P" + std::to_string(roi.id);
-        if (roi.id == 0) roi_text = "P0(full)";
-        cv::putText(result_image, roi_text, cv::Point(rect.x + 5, std::max(rect.y + 20, 20)),
-                    cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 0, 255), 2);
-
-        cv::Mat roi_img = origin_image(rect).clone();
-        std::vector<DetectedMarker> roi_markers = detector_for_roi.detect(roi_img);
-
-        int best_marker_idx = select_largest_marker(roi_markers);
-        if (best_marker_idx < 0)
-        {
-            continue;
-        }
-
-        DetectedMarker marker = roi_markers[best_marker_idx];
-        offset_marker_to_full_image(marker, rect);
-        marker.id = roi.id;
-
-        marker.poses = detector_for_pose.estimatePose(marker.ellipse, params.marker_radius);
-        marker.best_pose_idx = select_best_pose_by_reprojection(marker.poses,
-                                                                marker.ellipse,
-                                                                K,
-                                                                params.marker_radius);
-        marker.is_valid = (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size());
-
-        if (!marker.is_valid)
-        {
-            continue;
-        }
-
-        selected_markers.push_back(marker);
-        output_idx++;
+        cv::putText(overlay, roi_text,
+                    cv::Point(rect.x + 5, std::max(rect.y + 20, 20)),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.6,
+                    cv::Scalar(255, 0, 255), 2);
     }
 
-    cv::Mat drawn = detector_for_pose.drawResults(result_image, selected_markers, true);
+    // 4. 在视频画面上始终绘制全图检测到的所有椭圆。
+    cv::Mat drawn = detector.drawResults(overlay, all_markers, true);
     if (!drawn.empty())
     {
         result_image = drawn;
     }
+    else
+    {
+        result_image = overlay;
+    }
+
+    // 5. 没有测点框时：不产生位置数据。
+    if (rois.empty())
+    {
+        return 0;
+    }
+
+    // 6. 有测点框时：只选择椭圆中心落入测点框内部的椭圆，作为 MQTT 位置数据。
+    //    每个测点框默认最多输出一个椭圆，取该框内面积最大的有效椭圆。
+    //    这样曲线中的 id 与前端测点 P{id} 一一对应，避免同一测点一帧内出现多条重复曲线。
+    for (size_t r = 0; r < valid_rois.size() && selected_markers.size() < MAX_DISTANCE_RESULTS; ++r)
+    {
+        const MeasureROI &roi = valid_rois[r].first;
+        const cv::Rect &rect = valid_rois[r].second;
+
+        int best_idx = -1;
+        double best_area = -1.0;
+        for (int i = 0; i < (int)all_markers.size(); ++i)
+        {
+            const DetectedMarker &marker = all_markers[i];
+            if (!marker.is_valid)
+            {
+                continue;
+            }
+            if (marker.best_pose_idx < 0 || marker.best_pose_idx >= (int)marker.poses.size())
+            {
+                continue;
+            }
+            if (!point_in_rect(marker.center, rect))
+            {
+                continue;
+            }
+
+            double area = marker_area(marker);
+            if (area > best_area)
+            {
+                best_area = area;
+                best_idx = i;
+            }
+        }
+
+        if (best_idx >= 0)
+        {
+            DetectedMarker selected = all_markers[best_idx];
+            selected.id = roi.id;
+            selected_markers.push_back(selected);
+        }
+    }
 
     return 0;
 }
-
 } // namespace
 
 #ifdef __cplusplus
@@ -669,7 +696,7 @@ int process_image_frame_distance(VideoProcessContext *ctx,
 
     cv::Mat result_image;
     std::vector<DetectedMarker> result_markers;
-    ret = circle_detect_by_rois(ctx, img, result_image, result_markers);
+    ret = circle_detect_full_then_filter_by_rois(ctx, img, result_image, result_markers);
     if (ret != 0)
     {
         result_image = img;
@@ -708,12 +735,10 @@ int process_image_frame_distance(VideoProcessContext *ctx,
 
     if (!result_image.empty())
     {
-        draw_edge_timestamp(result_image);
         ret = mat_to_avframe(result_image, &frame->avframe);
     }
     else
     {
-        draw_edge_timestamp(img);
         ret = mat_to_avframe(img, &frame->avframe);
     }
 
