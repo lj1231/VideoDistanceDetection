@@ -36,6 +36,27 @@ typedef struct
 } VideoParamsConfig;
 
 
+// decoder params
+typedef struct
+{
+    char decoder_name[128];
+    int width;
+    int height;
+} DecoderParamsConfig;
+
+
+// encoder params
+typedef struct
+{
+    char encoder_name[256];
+    char url[256];
+    int width;
+    int height;
+    int bit_rate;
+    int frame_rate;
+} EncoderParamsConfig;
+
+
 // detect params
 typedef struct
 {
@@ -64,28 +85,6 @@ typedef struct
 
 } DetectParamsConfig;
 
-
-// decoder params
-typedef struct
-{
-    char decoder_name[128];
-    int width;
-    int height;
-} DecoderParamsConfig;
-
-
-// encoder params
-typedef struct
-{
-    char encoder_name[256];
-    char url[256];
-    int width;
-    int height;
-    int bit_rate;
-    int frame_rate;
-} EncoderParamsConfig;
-
-
 // load config
 CameraParamsConfig camera_params_config_load(const char *file_path);
 
@@ -94,6 +93,8 @@ VideoParamsConfig video_params_config_load(const char *file_path);
 DecoderParamsConfig decoder_params_config_load(const char *file_path);
 
 EncoderParamsConfig encoder_params_config_load(const char *file_path);
+
+DetectParamsConfig detect_params_config_load(const char *file_path);
 
 
 #endif

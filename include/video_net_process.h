@@ -1,30 +1,67 @@
-// video_process.h
+// video_net_process.h
 #ifndef VIDEO_NET_PROCESS_H
 #define VIDEO_NET_PROCESS_H
+
+#include <stdint.h>
+#include <pthread.h>
 
 #include "pipeline_common.h"
 #include "video_common.h"
 #include "video_config.h"
 
+/*
+ * FFmpeg 类型前向依赖：
+ * AVCodec / AVCodecContext 来自 libavcodec，SwsContext 来自 libswscale。
+ * 该头文件会同时被 .c 和 .cpp 引用，因此 C++ 编译时需要 extern "C" 包裹 FFmpeg C 头文件。
+ */
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
+#include <libavutil/pixfmt.h>
+#ifdef __cplusplus
+}
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MAX_MEASURE_ROIS 32
+#define MAX_DISTANCE_RESULTS 100
+
+typedef struct MeasureROI {
+    int id;                 // 前端测点编号，例如 P1 -> 1；默认全图测点为 0
+    int enabled;            // 1: 启用，0: 禁用
+    double norm_x;          // 归一化左上角 x, [0,1]
+    double norm_y;          // 归一化左上角 y, [0,1]
+    double norm_w;          // 归一化宽度, [0,1]
+    double norm_h;          // 归一化高度, [0,1]
+} MeasureROI;
+
 typedef struct VideoDistance {
-    int64_t id;
-    int64_t timestamp;      // 时间戳（毫秒）
-    double xplacement;      // X轴位移（像素或实际距离单位）
-    double yplacement;      // X轴位移（像素或实际距离单位）
-    char unit[16];          // 单位，如 "mm", "cm", "m", "pixel"
+    int64_t id;             // 测点 id
+    int64_t timestamp;      // 时间戳
+    double xplacement;      // X 方向位置/位移
+    double yplacement;      // Y 方向位置/位移
+    double zplacement;      // Z 方向位置/位移
+    int valid;              // 1: 有效检测，0: 无效
+    char unit[16];          // 单位，如 "m", "mm", "pixel"
 } VideoDistance;
 
-
-struct VideoProcessContext
+typedef struct VideoProcessContext
 {
-    const AVCodec* codec = NULL;
-    AVCodecContext* codec_ctx = NULL;   
-    SwsContext* sws_ctx = NULL;
+    const AVCodec* codec;
+    AVCodecContext* codec_ctx;
+    SwsContext* sws_ctx;
+    SwsContext* mat_sws_ctx;
 
     DecoderParamsConfig decoder_config;
+    DetectParamsConfig detect_config;
 
     // 工作线程
-    pthread_t worker_threads[8]; // 最多8个处理线程
+    pthread_t worker_threads[8];
     int worker_count;
 
     PipelineBuffer *input_buffer;
@@ -36,10 +73,15 @@ struct VideoProcessContext
     pthread_mutex_t stats_mutex;
     int is_opened;
 
-    VideoDistance distance[100];
+    // 多测点 ROI 配置。MQTT 线程写入，图像处理线程读取，必须用 roi_mutex 保护。
+    MeasureROI rois[MAX_MEASURE_ROIS];
+    int roi_count;
+    pthread_mutex_t roi_mutex;
+
+    // 每帧检测结果。distance[0..count-1] 对应本帧有效测点结果。
+    VideoDistance distance[MAX_DISTANCE_RESULTS];
     volatile int count;
-};
-typedef struct VideoProcessContext VideoProcessContext;
+} VideoProcessContext;
 
 // 函数声明
 VideoProcessContext* video_process_create(int worker_count);
@@ -54,5 +96,9 @@ void video_process_set_parameters(VideoProcessContext* ctx, int denoise, int sha
 
 // 内部函数
 void* process_worker_thread(void* arg);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

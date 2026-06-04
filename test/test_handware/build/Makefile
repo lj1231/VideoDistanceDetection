@@ -22,8 +22,7 @@ OPT_FLAGS = \
 
 # --- ARM 专项优化（RK3588 = Cortex-A76）---
 OPT_FLAGS += \
-	-ftree-vectorize \
-	-fopt-info-vec \
+    -ftree-vectorize
 
 # 编译选项
 CXXFLAGS += -Wall -O3 ${OPT_FLAGS} -std=c++17 -I /usr/include/x86_64-linux-gnu -I ${INCLUDE_LOCAL} -I ${INCLUDE_LOCAL}/sdk -I /home/firefly/Desktop/code/ffmpeg-rockchip/include
@@ -31,7 +30,6 @@ CFLAGS += -Wall -O3 ${OPT_FLAGS} -I /usr/include/x86_64-linux-gnu -I ${INCLUDE_L
 
 CFLAGS += -I /usr/include/opencv4  -I /usr/include/opencv4/opencv2 -I /usr/include/eigen3
 CXXFLAGS += -I /usr/include/opencv4  -I /usr/include/opencv4/opencv2 -I /usr/include/eigen3
-
 # MQTT
 PATH_MQTT = ${PATH_THIRD}/mqttclient/libmqttclient-arm
 
@@ -74,6 +72,8 @@ LDFLAGS += -lstdc++ \
 
 LDFLAGS += -L /usr/local/lib -lopencv_imgcodecs -lopencv_highgui -lopencv_videoio -lopencv_imgproc -lopencv_core 
 
+
+
 SRCS = ../main.c
 OBJS = ../build/main.o \
    	   ../build/video_config.o \
@@ -103,9 +103,6 @@ ${TARGET}:${OBJS}
 ../build/pipeline_common.o:${SRC_LOCAL}/pipeline_common.cpp
 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/pipeline_common.cpp  -o $@
 
-# ../build/video_log.o:
-# 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/video_log.cpp  -o $@
-
 ../build/video_v4l2_capture.o:${SRC_LOCAL}/video_v4l2_capture.cpp
 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/video_v4l2_capture.cpp  -o $@
 
@@ -123,9 +120,6 @@ ${TARGET}:${OBJS}
 
 ../build/video_net_encoder.o:${SRC_LOCAL}/video_net_encoder.cpp
 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/video_net_encoder.cpp -o $@ 
-
-# ../build/stream_net_publisher.o:${SRC_LOCAL}/stream_net_publisher.cpp
-# 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/stream_net_publisher.cpp  -o $@
 
 ../build/video_mqtt.o:${SRC_LOCAL}/video_mqtt.c
 	${CXX} ${CFLAGS}  -c ${SRC_LOCAL}/video_mqtt.c  -o $@

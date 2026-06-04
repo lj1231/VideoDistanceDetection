@@ -394,3 +394,157 @@ EncoderParamsConfig encoder_params_config_load(const char *file_path)
     fclose(fp);
     return cfg;
 }
+
+DetectParamsConfig detect_params_config_load(const char *file_path)
+{
+    DetectParamsConfig cfg;
+    FILE *fp = NULL;
+    char line[512];
+    char *key = NULL;
+    char *value = NULL;
+    char *colon = NULL;
+    char *end = NULL;
+
+    memset(&cfg, 0, sizeof(cfg));
+
+    if (!file_path)
+    {
+        fprintf(stderr, "[detect_config] file_path is NULL\n");
+        return cfg;
+    }
+
+    fp = fopen(file_path, "r");
+    if (!fp)
+    {
+        fprintf(stderr, "[detect_config] failed to open: %s", file_path);
+        return cfg;
+    }
+
+    while (fgets(line, sizeof(line), fp) != NULL)
+    {
+        key = line;
+
+        /* 跳过行首空格 */
+        while (*key && isspace((unsigned char)*key))
+            key++;
+
+        /* 跳过空行和注释 */
+        if (*key == '\0' || *key == '#')
+        {
+            continue;
+        }
+
+        /* 去除行尾空白 */
+        end = key + strlen(key) - 1;
+        while (end > key && isspace((unsigned char)*end))
+        {
+            *end-- = '\0';
+        }
+
+        /* 找第一个 ':' */
+        colon = strchr(key, ':');
+        if (!colon)
+        {
+            continue;
+        }
+
+        *colon = '\0';
+        value = colon + 1;
+
+        /* trim key 右侧 */
+        end = key + strlen(key) - 1;
+        while (end > key && isspace((unsigned char)*end))
+        {
+            *end-- = '\0';
+        }
+
+        /* trim value 左侧 */
+        while (*value && isspace((unsigned char)*value))
+            value++;
+
+        /* ---- 相机内参 ---- */
+        if (strcmp(key, "fx") == 0)
+        {
+            cfg.fx = strtod(value, NULL);
+        }
+        else if (strcmp(key, "fy") == 0)
+        {
+            cfg.fy = strtod(value, NULL);
+        }
+        else if (strcmp(key, "cx") == 0)
+        {
+            cfg.cx = strtod(value, NULL);
+        }
+        else if (strcmp(key, "cy") == 0)
+        {
+            cfg.cy = strtod(value, NULL);
+
+            /* ---- 畸变参数 ---- */
+        }
+        else if (strcmp(key, "k1") == 0)
+        {
+            cfg.k1 = strtod(value, NULL);
+        }
+        else if (strcmp(key, "k2") == 0)
+        {
+            cfg.k2 = strtod(value, NULL);
+        }
+        else if (strcmp(key, "p1") == 0)
+        {
+            cfg.p1 = strtod(value, NULL);
+        }
+        else if (strcmp(key, "p2") == 0)
+        {
+            cfg.p2 = strtod(value, NULL);
+        }
+        else if (strcmp(key, "k3") == 0)
+        {
+            cfg.k3 = strtod(value, NULL);
+
+            /* ---- 检测参数 ---- */
+        }
+        else if (strcmp(key, "min_axis_length") == 0)
+        {
+            cfg.min_axis_length = strtod(value, NULL);
+        }
+        else if (strcmp(key, "max_axis_length") == 0)
+        {
+            cfg.max_axis_length = strtod(value, NULL);
+        }
+        else if (strcmp(key, "min_axis_ratio") == 0)
+        {
+            cfg.min_axis_ratio = strtod(value, NULL);
+        }
+        else if (strcmp(key, "fit_error_thresh") == 0)
+        {
+            cfg.fit_error_thresh = strtod(value, NULL);
+        }
+        else if (strcmp(key, "min_contour_points") == 0)
+        {
+            cfg.min_contour_points = strtod(value, NULL);
+        }
+        else if (strcmp(key, "marker_radius") == 0)
+        {
+            cfg.marker_radius = strtod(value, NULL);
+        }
+        else if (strcmp(key, "check_coding_dot") == 0)
+        {
+            cfg.check_coding_dot = (int)strtol(value, NULL, 10);
+        }
+        else if (strcmp(key, "canny_low_thresh") == 0)
+        {
+            cfg.canny_low_thresh = strtod(value, NULL);
+        }
+        else if (strcmp(key, "canny_high_thresh") == 0)
+        {
+            cfg.canny_high_thresh = strtod(value, NULL);
+        }
+        else
+        {
+            fprintf(stderr, "[detect_config] unknown key: %s\n", key);
+        }
+    }
+
+    fclose(fp);
+    return cfg;
+}

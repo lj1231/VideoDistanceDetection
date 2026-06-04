@@ -1,35 +1,346 @@
+#include "video_net_process.h"
 #include "image_process.h"
 #include "CircleDetector.h"
 #include <opencv2/opencv.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+#include <iostream>
+#include <chrono>
+#include <ctime>
+
+namespace {
+static void draw_edge_timestamp(cv::Mat &image)
+{
+    if (image.empty())
+    {
+        return;
+    }
+
+    auto now = std::chrono::system_clock::now();
+    std::time_t t = std::chrono::system_clock::to_time_t(now);
+
+    char time_buf[128];
+    std::strftime(time_buf,
+                  sizeof(time_buf),
+                  "EDGE %Y-%m-%d %H:%M:%S",
+                  std::localtime(&t));
+
+    // 画在左下角，避免和相机自带 OSD 时间重叠
+    cv::putText(image,
+                time_buf,
+                cv::Point(30, image.rows - 40),
+                cv::FONT_HERSHEY_SIMPLEX,
+                1.2,
+                cv::Scalar(0, 0, 255),
+                3);
+}
+
+static cv::Mat make_camera_matrix(VideoProcessContext *ctx)
+{
+    return (cv::Mat_<double>(3, 3) <<
+        ctx->detect_config.fx, 0, ctx->detect_config.cx,
+        0, ctx->detect_config.fy, ctx->detect_config.cy,
+        0, 0, 1);
+}
+
+static DetectorParams make_detector_params(VideoProcessContext *ctx)
+{
+    DetectorParams params;
+    params.min_axis_length = ctx->detect_config.min_axis_length;
+    params.max_axis_length = ctx->detect_config.max_axis_length;
+    params.min_axis_ratio = ctx->detect_config.min_axis_ratio;
+    params.fit_error_thresh = ctx->detect_config.fit_error_thresh;
+    params.min_contour_points = (int)ctx->detect_config.min_contour_points;
+    params.marker_radius = ctx->detect_config.marker_radius;
+    params.check_coding_dot = ctx->detect_config.check_coding_dot != 0;
+    params.canny_low_thresh = ctx->detect_config.canny_low_thresh;
+    params.canny_high_thresh = ctx->detect_config.canny_high_thresh;
+    return params;
+}
+
+static double clamp_double(double v, double lo, double hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static cv::Rect roi_to_rect(const MeasureROI &roi, int image_w, int image_h)
+{
+    double nx = clamp_double(roi.norm_x, 0.0, 1.0);
+    double ny = clamp_double(roi.norm_y, 0.0, 1.0);
+    double nw = clamp_double(roi.norm_w, 0.0, 1.0);
+    double nh = clamp_double(roi.norm_h, 0.0, 1.0);
+
+    int x = (int)std::round(nx * image_w);
+    int y = (int)std::round(ny * image_h);
+    int w = (int)std::round(nw * image_w);
+    int h = (int)std::round(nh * image_h);
+
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= image_w) x = image_w - 1;
+    if (y >= image_h) y = image_h - 1;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (x + w > image_w) w = image_w - x;
+    if (y + h > image_h) h = image_h - y;
+
+    return cv::Rect(x, y, w, h);
+}
+
+static std::vector<MeasureROI> copy_active_rois(VideoProcessContext *ctx, int image_w, int image_h)
+{
+    std::vector<MeasureROI> active_rois;
+
+    pthread_mutex_lock(&ctx->roi_mutex);
+    int n = ctx->roi_count;
+    if (n > MAX_MEASURE_ROIS) n = MAX_MEASURE_ROIS;
+    for (int i = 0; i < n; ++i)
+    {
+        if (ctx->rois[i].enabled)
+        {
+            active_rois.push_back(ctx->rois[i]);
+        }
+    }
+    pthread_mutex_unlock(&ctx->roi_mutex);
+
+    // 没有前端测点框时，默认整幅图像为一个测点框。
+    if (active_rois.empty())
+    {
+        MeasureROI full_roi;
+        std::memset(&full_roi, 0, sizeof(full_roi));
+        full_roi.id = 0;
+        full_roi.enabled = 1;
+        full_roi.norm_x = 0.0;
+        full_roi.norm_y = 0.0;
+        full_roi.norm_w = 1.0;
+        full_roi.norm_h = 1.0;
+        active_rois.push_back(full_roi);
+    }
+
+    (void)image_w;
+    (void)image_h;
+    return active_rois;
+}
+
+static double marker_area(const DetectedMarker &m)
+{
+    return (double)m.major_axis * (double)m.minor_axis;
+}
+
+static int select_largest_marker(const std::vector<DetectedMarker> &markers)
+{
+    if (markers.empty()) return -1;
+    int best = 0;
+    double best_area = marker_area(markers[0]);
+    for (int i = 1; i < (int)markers.size(); ++i)
+    {
+        double area = marker_area(markers[i]);
+        if (area > best_area)
+        {
+            best_area = area;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static double point_to_ellipse_distance(const cv::Point2f& pt, const cv::RotatedRect& ellipse)
+{
+    cv::Point2f center = ellipse.center;
+    cv::Size2f size = ellipse.size;
+    double a = std::max(size.width, 1.0f) / 2.0;
+    double b = std::max(size.height, 1.0f) / 2.0;
+    double angle = ellipse.angle * CV_PI / 180.0;
+
+    double dx = pt.x - center.x;
+    double dy = pt.y - center.y;
+    double x_rot = dx * std::cos(angle) + dy * std::sin(angle);
+    double y_rot = -dx * std::sin(angle) + dy * std::cos(angle);
+
+    double distance = (x_rot * x_rot) / (a * a) + (y_rot * y_rot) / (b * b) - 1.0;
+    return std::fabs(distance);
+}
+
+static double calc_reprojection_error_for_pose(const CirclePose& pose,
+                                               const cv::RotatedRect& ellipse,
+                                               const cv::Mat& K,
+                                               double radius)
+{
+    const int num_samples = 72;
+    double fx = K.at<double>(0, 0);
+    double fy = K.at<double>(1, 1);
+    double cx = K.at<double>(0, 2);
+    double cy = K.at<double>(1, 2);
+
+    Eigen::Vector3d pos = pose.position.cast<double>();
+    Eigen::Vector3d normal = pose.normal.cast<double>();
+    if (normal.norm() < 1e-9 || pos.z() <= 0)
+    {
+        return 1e10;
+    }
+    normal.normalize();
+
+    Eigen::Vector3d ref(1.0, 0.0, 0.0);
+    if (std::fabs(normal.dot(ref)) > 0.9)
+    {
+        ref = Eigen::Vector3d(0.0, 1.0, 0.0);
+    }
+
+    Eigen::Vector3d x_axis = normal.cross(ref);
+    if (x_axis.norm() < 1e-9)
+    {
+        return 1e10;
+    }
+    x_axis.normalize();
+    Eigen::Vector3d y_axis = normal.cross(x_axis);
+    y_axis.normalize();
+
+    double total_error = 0.0;
+    int valid_count = 0;
+
+    for (int i = 0; i < num_samples; ++i)
+    {
+        double theta = 2.0 * CV_PI * i / num_samples;
+        Eigen::Vector3d p_local = radius * (std::cos(theta) * x_axis + std::sin(theta) * y_axis);
+        Eigen::Vector3d p_world = pos + p_local;
+        if (p_world.z() <= 0) continue;
+
+        double u = fx * (p_world.x() / p_world.z()) + cx;
+        double v = fy * (p_world.y() / p_world.z()) + cy;
+        total_error += point_to_ellipse_distance(cv::Point2f((float)u, (float)v), ellipse);
+        valid_count++;
+    }
+
+    if (valid_count < 5) return 1e10;
+    return total_error / valid_count;
+}
+
+static int select_best_pose_by_reprojection(std::vector<CirclePose> &poses,
+                                            const cv::RotatedRect &ellipse,
+                                            const cv::Mat &K,
+                                            double radius)
+{
+    if (poses.empty()) return -1;
+    int best_idx = 0;
+    double best_error = 1e10;
+    for (int i = 0; i < (int)poses.size(); ++i)
+    {
+        double err = calc_reprojection_error_for_pose(poses[i], ellipse, K, radius);
+        poses[i].reprojection_error = err;
+        if (err < best_error)
+        {
+            best_error = err;
+            best_idx = i;
+        }
+    }
+    return best_idx;
+}
+
+static void offset_marker_to_full_image(DetectedMarker &marker, const cv::Rect &roi_rect)
+{
+    marker.ellipse.center.x += (float)roi_rect.x;
+    marker.ellipse.center.y += (float)roi_rect.y;
+    marker.center = marker.ellipse.center;
+}
+
+static int circle_detect_by_rois(VideoProcessContext *ctx,
+                                 const cv::Mat &origin_image,
+                                 cv::Mat &result_image,
+                                 std::vector<DetectedMarker> &selected_markers)
+{
+    selected_markers.clear();
+    result_image = origin_image.clone();
+
+    if (origin_image.empty())
+    {
+        std::cerr << "[ROI] 输入图像为空" << std::endl;
+        return -1;
+    }
+
+    cv::Mat K = make_camera_matrix(ctx);
+    DetectorParams params = make_detector_params(ctx);
+
+    // detector_for_roi 仅用于 ROI 小图中的椭圆检测 detect()，不在局部坐标下求位姿。
+    CircleMarkerDetector detector_for_roi(K, params);
+    // detector_for_pose 使用原图相机内参，对恢复到原图坐标系的椭圆求位姿。
+    CircleMarkerDetector detector_for_pose(K, params);
+
+    std::vector<MeasureROI> rois = copy_active_rois(ctx, origin_image.cols, origin_image.rows);
+
+    int output_idx = 0;
+    for (const auto &roi : rois)
+    {
+        if (output_idx >= MAX_DISTANCE_RESULTS) break;
+
+        cv::Rect rect = roi_to_rect(roi, origin_image.cols, origin_image.rows);
+        if (rect.width < 5 || rect.height < 5)
+        {
+            continue;
+        }
+
+        cv::rectangle(result_image, rect, cv::Scalar(255, 0, 255), 2);
+        std::string roi_text = "P" + std::to_string(roi.id);
+        if (roi.id == 0) roi_text = "P0(full)";
+        cv::putText(result_image, roi_text, cv::Point(rect.x + 5, std::max(rect.y + 20, 20)),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 0, 255), 2);
+
+        cv::Mat roi_img = origin_image(rect).clone();
+        std::vector<DetectedMarker> roi_markers = detector_for_roi.detect(roi_img);
+
+        int best_marker_idx = select_largest_marker(roi_markers);
+        if (best_marker_idx < 0)
+        {
+            continue;
+        }
+
+        DetectedMarker marker = roi_markers[best_marker_idx];
+        offset_marker_to_full_image(marker, rect);
+        marker.id = roi.id;
+
+        marker.poses = detector_for_pose.estimatePose(marker.ellipse, params.marker_radius);
+        marker.best_pose_idx = select_best_pose_by_reprojection(marker.poses,
+                                                                marker.ellipse,
+                                                                K,
+                                                                params.marker_radius);
+        marker.is_valid = (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size());
+
+        if (!marker.is_valid)
+        {
+            continue;
+        }
+
+        selected_markers.push_back(marker);
+        output_idx++;
+    }
+
+    cv::Mat drawn = detector_for_pose.drawResults(result_image, selected_markers, true);
+    if (!drawn.empty())
+    {
+        result_image = drawn;
+    }
+
+    return 0;
+}
+
+} // namespace
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-int circle_detect(cv::Mat origin_image, 
-                cv::Mat &result_image, 
+int circle_detect(VideoProcessContext *ctx,
+                cv::Mat origin_image,
+                cv::Mat &result_image,
                 std::vector<DetectedMarker> &result_markers)
 {
+    cv::Mat K = make_camera_matrix(ctx);
+    DetectorParams params = make_detector_params(ctx);
 
-    // 1. 设置相机内参
-    cv::Mat K = (cv::Mat_<double>(3, 3) << 5871.07902890569, 0, 635.8235694057429,
-                    0, 4402.929269579973, 354.9513307107072,
-                    0, 0, 1);
-
-    // 2. 配置检测参数
-    DetectorParams params;
-    params.min_axis_length = 25.0;   // 最小轴长5像素
-    params.max_axis_length = 100.0;  // 最大轴长500像素
-    params.min_axis_ratio = 0.6;     // 最小轴比0.3
-    params.fit_error_thresh = 2.0;   // 拟合误差阈值2像素
-    params.min_contour_points = 20;  // 最小轮廓点数
-    params.marker_radius = 0.025;    // 标志点实际半径25mm
-    params.check_coding_dot = false; // 不检查编码点特征
-    params.canny_low_thresh = 30.0;
-    params.canny_high_thresh = 150.0;
-
-    // 3. 创建检测器
     CircleMarkerDetector detector(K, params);
     cv::Mat image = origin_image.clone();
     if (image.empty())
@@ -38,21 +349,8 @@ int circle_detect(cv::Mat origin_image,
         return -1;
     }
 
-    // 检测并估计位姿
     result_markers = detector.detectAndEstimatePose(image);
-
-    // 输出结果
-    std::cout << "\n检测到 " << result_markers.size() << " 个标志点:\n"
-                << std::endl;
-
-    // 绘制并显示结果
     result_image = detector.drawResults(image, result_markers, true);
-
-    // 保存结果
-    std::string output_img = "detection_result.png";
-    std::string output_txt = "detection_result.txt";
-    // cv::imwrite(output_img, result);
-    // detector.saveResults(markers, output_txt, true);
 
     return 0;
 }
@@ -198,7 +496,7 @@ int mat_to_avframe(const cv::Mat &mat, AVFrame **frame)
     }
 
     // 2. 计算降采样尺寸
-    const int target_height = 720;
+    const int target_height = 1080;
     double scale = static_cast<double>(target_height) / mat.rows; // 缩放比例
     int target_width = static_cast<int>(mat.cols * scale);        // 目标宽度：960
     cv::Size target_size(target_width, target_height);
@@ -248,8 +546,7 @@ int mat_to_avframe(const cv::Mat &mat, AVFrame **frame)
     // 8. 格式转换 + 数据填充到 AVFrame
     const uint8_t *src_data[1] = {dst_mat.data};    // OpenCV Mat 数据指针（BGR）
     const int src_linesize[1] = {dst_mat.cols * 3}; // BGR 每行字节数（width × 3 通道）
-    sws_scale(
-sws_ctx,
+    sws_scale(sws_ctx,
         src_data, src_linesize, 0, dst_mat.rows, // 输入数据：降采样后的 BGR 图像
         (*frame)->data, (*frame)->linesize       // 输出数据：填充到 AVFrame（YUV420P）
     );
@@ -260,6 +557,91 @@ sws_ctx,
     return 0;
 }
 
+
+int mat_to_avframe_ctx(VideoProcessContext *ctx,
+                        const cv::Mat &mat, 
+                        AVFrame **frame)
+{
+    // 1. 输入参数校验
+    if (mat.empty())
+    {
+        std::cerr << "[ERROR] 输入 Mat 必须是 2592×1944 尺寸！" << std::endl;
+        return -1;
+    }
+
+    if (!frame)
+    {
+        std::cerr << "[ERROR] AVFrame** 指针不能为空！" << std::endl;
+        return -1;
+    }
+
+    // 2. 计算降采样尺寸
+    const int target_height = ctx->decoder_config.height;
+    double scale = static_cast<double>(target_height) / mat.rows; // 缩放比例
+    int target_width = static_cast<int>(mat.cols * scale);        // 目标宽度：960
+    cv::Size target_size(target_width, target_height);
+
+    // 3. 降采样：2592×1944 → 960×720（INTER_AREA 适合降采样，画质损失最小）
+    cv::Mat dst_mat = mat;
+    // resize(mat, dst_mat, target_size, 0, 0, cv::INTER_AREA);
+
+    // 4. 初始化 AVFrame（函数内分配内存，调用方后续释放）
+    *frame = av_frame_alloc();
+    if (!*frame)
+    {
+        std::cerr << "[ERROR] AVFrame 分配失败！" << std::endl;
+        return -1;
+    }
+
+    // 5. 配置 AVFrame 参数
+    (*frame)->width = ctx->decoder_config.width;
+    (*frame)->height = ctx->decoder_config.height;
+    (*frame)->format = AV_PIX_FMT_YUV420P;
+    (*frame)->pts = AV_NOPTS_VALUE;
+
+    // 6. 分配 AVFrame 缓冲区（存储 YUV 数据）
+    int ret = av_frame_get_buffer(*frame, 0);
+    if (ret < 0)
+    {
+        char errbuf[1024];
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        std::cerr << "[ERROR] AVFrame 缓冲区分配失败：" << errbuf << std::endl;
+        av_frame_free(frame); // 分配失败，释放已分配的 AVFrame
+        return -1;
+    }
+
+    // 7. 初始化缩放上下文（BGR → YUV420P，格式转换核心）
+    // SwsContext *sws_ctx = sws_getContext(
+    //     dst_mat.cols, dst_mat.rows, AV_PIX_FMT_BGR24,    // 输入：BGR 格式（OpenCV 默认）
+    //     target_width, target_height, AV_PIX_FMT_YUV420P, // 输出：YUV420P 格式
+    //     SWS_BILINEAR, NULL, NULL, NULL                   // 插值方法：平衡速度和画质
+    // );
+
+    SwsContext *sws_ctx = ctx->mat_sws_ctx;
+    if (!sws_ctx)
+    {
+        std::cerr << "[ERROR] 缩放上下文（sws_ctx）初始化失败！" << std::endl;
+        av_frame_free(frame);
+        return -1;
+    }
+
+    // 8. 格式转换 + 数据填充到 AVFrame
+    const uint8_t *src_data[1] = {dst_mat.data};    // OpenCV Mat 数据指针（BGR）
+    const int src_linesize[1] = {dst_mat.cols * 3}; // BGR 每行字节数（width × 3 通道）
+    sws_scale(sws_ctx,
+        src_data, src_linesize, 0, dst_mat.rows, // 输入数据：降采样后的 BGR 图像
+        (*frame)->data, (*frame)->linesize       // 输出数据：填充到 AVFrame（YUV420P）
+    );
+
+    // 9. 释放临时资源（缩放上下文）
+    sws_freeContext(sws_ctx);
+
+    return 0;
+}
+
+
+
+
 int process_image_frame_distance(VideoProcessContext *ctx,
                                     ImageFrame *frame,
                                     double *x,
@@ -267,6 +649,11 @@ int process_image_frame_distance(VideoProcessContext *ctx,
                                     double *z,
                                     volatile int *count)
 {
+    if (!ctx || !frame || !x || !y || !z || !count)
+    {
+        return -1;
+    }
+
     cv::Mat img;
     int ret = h264_frame_to_mat_ctx(ctx, frame, img);
     if (ret < 0)
@@ -274,60 +661,62 @@ int process_image_frame_distance(VideoProcessContext *ctx,
         return -1;
     }
 
-    // 4. 检查解码结果
     if (img.empty())
     {
         std::cerr << "解码失败！数据大小：" << std::endl;
         return -1;
     }
 
-    // 5. 图像处理流程
     cv::Mat result_image;
     std::vector<DetectedMarker> result_markers;
-    circle_detect(img, result_image, result_markers);
-    *count = result_markers.size();
-    // std::cout << "--- 标志点 count: " << *count << " ---" << std::endl;
+    ret = circle_detect_by_rois(ctx, img, result_image, result_markers);
+    if (ret != 0)
+    {
+        result_image = img;
+        result_markers.clear();
+    }
 
-    int i = 0;
+    *count = 0;
+    int write_idx = 0;
 
     for (const auto &marker : result_markers)
     {
-        // 二维信息
-        //  std::cout << "--- 标志点 ID: " << marker.id << " ---" << std::endl;
-        //  std::cout << "  椭圆中心: (" << marker.center.x << ", " << marker.center.y << ")" << std::endl;
-        //  std::cout << "  长轴/短轴: " << marker.major_axis << " / " << marker.minor_axis << " 像素" << std::endl;
-        //  std::cout << "  轴比: " << marker.axis_ratio << std::endl;
-        //  std::cout << "  拟合误差: " << marker.fit_error << " 像素" << std::endl;
+        if (write_idx >= MAX_DISTANCE_RESULTS)
+        {
+            break;
+        }
 
-        // 三维信息
         if (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size())
         {
             const CirclePose &pose = marker.poses[marker.best_pose_idx];
-            // std::cout << "  3D位置: [" << pose.position.transpose() << "] m" << std::endl;//单解
 
-            x[i] = pose.position(0);
-            y[i] = pose.position(1);
-            z[i] = pose.position(2);
-            i++;
+            x[write_idx] = pose.position(0);
+            y[write_idx] = pose.position(1);
+            z[write_idx] = pose.position(2);
 
-            // std::cout << "  法向量: [" << pose.normal.transpose() << "]" << std::endl;
-            // std::cout << "  重投影误差: " << pose.reprojection_error << std::endl;
+            // 同时写入 id 和 z，video_net_process.c 会继续补 timestamp / x / y / z。
+            ctx->distance[write_idx].id = marker.id;
+            ctx->distance[write_idx].zplacement = pose.position(2);
+            ctx->distance[write_idx].valid = 1;
+            snprintf(ctx->distance[write_idx].unit, sizeof(ctx->distance[write_idx].unit), "m");
 
-            // // 输出所有解
-            // std::cout << "  共 " << marker.poses.size() << " 个位姿解:" << std::endl;
-            // for (size_t i = 0; i < marker.poses.size(); ++i) {
-            //     const auto& p = marker.poses[i];
-            //     std::cout << "    解" << i + 1 << ": pos=[" << p.position.transpose()
-            //         << "], err=" << p.reprojection_error;
-            //     if ((int)i == marker.best_pose_idx) std::cout << " [最佳]";
-            //     std::cout << std::endl;
-            // }
+            write_idx++;
         }
-        // std::cout << std::endl;
     }
 
-    // 6. 转换为 AVFrame
-    ret = mat_to_avframe(result_image, &frame->avframe);
+    *count = write_idx;
+
+    if (!result_image.empty())
+    {
+        draw_edge_timestamp(result_image);
+        ret = mat_to_avframe(result_image, &frame->avframe);
+    }
+    else
+    {
+        draw_edge_timestamp(img);
+        ret = mat_to_avframe(img, &frame->avframe);
+    }
+
     if (ret != 0)
     {
         std::cerr << "转换失败（错误码：" << ret << ")" << std::endl;

@@ -42,6 +42,21 @@ typedef struct {
     int save_interval; // 保存间隔(帧)
 } CameraParams;
 
+struct VideoMQTTContext
+{
+    char Username[256];
+    char Password[512];
+    char Clientid[256];
+
+    mqtt_client_t *client;
+    pthread_t publish_thread; // 发布线程
+    pthread_t receive_thread; // 接收线程
+
+    VideoNetCaptureContext *unicamera_ctx_;
+    VideoProcessContext *process_ctx_;
+
+    int is_opened;
+};
 typedef struct VideoMQTTContext VideoMQTTContext;
 
 VideoMQTTContext* video_mqtt_create(void);

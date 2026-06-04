@@ -4,8 +4,11 @@
 #include "video_config.h"
 #include "pipeline_common.h"
 
+
+
 struct VideoNetEncoderContext
 {
+    int64_t frame_index;
     pthread_t worker_threads[8];
     int worker_count;
 

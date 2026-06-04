@@ -1,6 +1,6 @@
 encoder_name:h264_rkmpp
 url:rtmp://localhost:1935/live/stream123
-width:1280
-height:720
+width:1920
+height:1080
 bit_rate:2000000
-frame_rate:5
+frame_rate:25

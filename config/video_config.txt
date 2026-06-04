@@ -4,11 +4,11 @@ videoEncType           : 0
 videoEncH264Complexity : 1
 enableSvc              : 0
 videoEncH265Complexity : 1
-width       : 1280
-height      : 720
+width       : 1920
+height      : 1080
 videoFrameRate         : 25
 intervalFrameI         : 1
 videoBitrate           : 4096
 bitrateType            : 0
 picQuality             : 3
-streamSmooth           : 90
+streamSmooth           : 0

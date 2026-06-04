@@ -1,63 +1,211 @@
 // video_mqtt.c
+#include "video_net_process.h"
 #include "video_mqtt.h"
 #include <cjson/cJSON.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
 
 #define PORT "1883"
-#define SERVERIP "120.27.205.147"
+#define SERVERIP "124.222.152.82"
 #define DISTANCE_TOPIC "/distance"
 #define CAMERA_TOPIC "/camera_params"
-
-struct VideoMQTTContext
-{
-    char Username[256];
-    char Password[512];
-    char Clientid[256];
-
-    mqtt_client_t *client;
-    pthread_t publish_thread; // 发布线程
-    pthread_t receive_thread; // 接收线程
-
-    VideoNetCaptureContext *unicamera_ctx_;
-    VideoProcessContext *process_ctx_;
-
-    int is_opened;
-};
+#define ROI_TOPIC "/roi"
 
 void *mqtt_publish_thread(void *arg);
 void *mqtt_receive_thread(void *arg);
 static void interceptor_handler(void *client, message_data_t *msg);
 static VideoMQTTContext *g_mqtt_ctx = NULL;
 
+static double clamp01(double v)
+{
+    if (v < 0.0) return 0.0;
+    if (v > 1.0) return 1.0;
+    return v;
+}
+
+static int json_get_int(cJSON *obj, const char *name, int default_value)
+{
+    cJSON *item = cJSON_GetObjectItem(obj, name);
+    if (!item || !cJSON_IsNumber(item)) return default_value;
+    return item->valueint;
+}
+
+static double json_get_double(cJSON *obj, const char *name, double default_value)
+{
+    cJSON *item = cJSON_GetObjectItem(obj, name);
+    if (!item || !cJSON_IsNumber(item)) return default_value;
+    return item->valuedouble;
+}
+
+static int json_get_enabled(cJSON *obj, const char *name, int default_value)
+{
+    cJSON *item = cJSON_GetObjectItem(obj, name);
+    if (!item) return default_value;
+    if (cJSON_IsFalse(item)) return 0;
+    if (cJSON_IsTrue(item)) return 1;
+    if (cJSON_IsNumber(item)) return item->valueint != 0;
+    return default_value;
+}
+
+static void clear_rois(VideoProcessContext *process_ctx)
+{
+    if (!process_ctx) return;
+    pthread_mutex_lock(&process_ctx->roi_mutex);
+    process_ctx->roi_count = 0;
+    memset(process_ctx->rois, 0, sizeof(process_ctx->rois));
+    pthread_mutex_unlock(&process_ctx->roi_mutex);
+}
+
+static void handle_roi_config(cJSON *root)
+{
+    if (!g_mqtt_ctx || !g_mqtt_ctx->process_ctx_)
+    {
+        printf("[MQTT][ROI] process_ctx_ 尚未初始化，忽略本次 ROI 配置。\n");
+        return;
+    }
+
+    VideoProcessContext *process_ctx = g_mqtt_ctx->process_ctx_;
+    MeasureROI tmp_rois[MAX_MEASURE_ROIS];
+    memset(tmp_rois, 0, sizeof(tmp_rois));
+    int tmp_count = 0;
+
+    cJSON *roi_type = cJSON_GetObjectItem(root, "roi_type");
+    const char *type_str = (roi_type && cJSON_IsString(roi_type)) ? roi_type->valuestring : "";
+
+    // 新前端多测点格式：{ roi_type:"measure_points", count:n, points:[...] }
+    cJSON *points = cJSON_GetObjectItem(root, "points");
+    if (points && cJSON_IsArray(points))
+    {
+        int n = cJSON_GetArraySize(points);
+        for (int i = 0; i < n && tmp_count < MAX_MEASURE_ROIS; ++i)
+        {
+            cJSON *p = cJSON_GetArrayItem(points, i);
+            if (!p || !cJSON_IsObject(p)) continue;
+
+            MeasureROI roi;
+            memset(&roi, 0, sizeof(roi));
+            roi.id = json_get_int(p, "id", tmp_count + 1);
+            roi.enabled = json_get_enabled(p, "enabled", 1);
+            roi.norm_x = clamp01(json_get_double(p, "norm_x", 0.0));
+            roi.norm_y = clamp01(json_get_double(p, "norm_y", 0.0));
+            roi.norm_w = clamp01(json_get_double(p, "norm_w", 0.0));
+            roi.norm_h = clamp01(json_get_double(p, "norm_h", 0.0));
+
+            if (roi.enabled && roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
+            {
+                tmp_rois[tmp_count++] = roi;
+            }
+        }
+    }
+    // 兼容旧单 ROI 格式：{ roi_type:"target_fitting", norm_x, norm_y, norm_w, norm_h }
+    else if (cJSON_GetObjectItem(root, "norm_x") && cJSON_GetObjectItem(root, "norm_y"))
+    {
+        MeasureROI roi;
+        memset(&roi, 0, sizeof(roi));
+        roi.id = 1;
+        roi.enabled = 1;
+        roi.norm_x = clamp01(json_get_double(root, "norm_x", 0.0));
+        roi.norm_y = clamp01(json_get_double(root, "norm_y", 0.0));
+        roi.norm_w = clamp01(json_get_double(root, "norm_w", 1.0));
+        roi.norm_h = clamp01(json_get_double(root, "norm_h", 1.0));
+        if (roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
+        {
+            tmp_rois[tmp_count++] = roi;
+        }
+    }
+    else
+    {
+        printf("[MQTT][ROI] 未识别的 ROI JSON，roi_type=%s\n", type_str);
+        return;
+    }
+
+    pthread_mutex_lock(&process_ctx->roi_mutex);
+    process_ctx->roi_count = tmp_count;
+    memset(process_ctx->rois, 0, sizeof(process_ctx->rois));
+    for (int i = 0; i < tmp_count; ++i)
+    {
+        process_ctx->rois[i] = tmp_rois[i];
+    }
+    pthread_mutex_unlock(&process_ctx->roi_mutex);
+
+    printf("[MQTT][ROI] 已更新测点 ROI 配置，count=%d\n", tmp_count);
+    for (int i = 0; i < tmp_count; ++i)
+    {
+        printf("[MQTT][ROI] P%d: x=%.4f y=%.4f w=%.4f h=%.4f enabled=%d\n",
+               tmp_rois[i].id,
+               tmp_rois[i].norm_x,
+               tmp_rois[i].norm_y,
+               tmp_rois[i].norm_w,
+               tmp_rois[i].norm_h,
+               tmp_rois[i].enabled);
+    }
+}
+
 void *mqtt_publish_thread(void *arg)
 {
     VideoMQTTContext *ctx = (VideoMQTTContext *)arg;
 
-    char buf[256] = {0};
+    char buf[4096] = {0};
     mqtt_message_t msg;
     memset(&msg, 0, sizeof(msg));
 
     msg.qos = (mqtt_qos_t)1;
     msg.payload = (void *)buf;
+
     while (ctx->is_opened)
     {
         if (ctx->process_ctx_ != NULL)
         {
-            printf("mqtt ctx->process_ctx_->count:%d\n",ctx->process_ctx_->count);
-            if(ctx->process_ctx_->count>0)
+            int count = ctx->process_ctx_->count;
+            if (count > MAX_DISTANCE_RESULTS) count = MAX_DISTANCE_RESULTS;
+
+            static int mqtt_log_count = 0;
+            if (++mqtt_log_count % 50 == 0)
             {
-                VideoDistance distance_data = ctx->process_ctx_->distance[0];
-                sprintf(buf,
-                        "{\"id\":\"123\","
-                        "\"ts\":%lld,"
-                        "\"xplacement\":%lf,"
-                        "\"yplacement\":%lf"
-                        "}",
-                        distance_data.timestamp,
-                        distance_data.xplacement,
-                        distance_data.yplacement);
+                printf("mqtt ctx->process_ctx_->count:%d\n", count);
+            }
+
+            if (count > 0)
+            {
+                VideoDistance first = ctx->process_ctx_->distance[0];
+                int offset = 0;
+                offset += snprintf(buf + offset, sizeof(buf) - offset,
+                                   "{\"type\":\"measure_points_data\","
+                                   "\"id\":\"%ld\","
+                                   "\"ts\":%ld,"
+                                   "\"xplacement\":%lf,"
+                                   "\"yplacement\":%lf,"
+                                   "\"zplacement\":%lf,"
+                                   "\"count\":%d,"
+                                   "\"points\":[",
+                                   (long)first.id,
+                                   (long)first.timestamp,
+                                   first.xplacement,
+                                   first.yplacement,
+                                   first.zplacement,
+                                   count);
+
+                for (int i = 0; i < count && offset < (int)sizeof(buf) - 256; ++i)
+                {
+                    VideoDistance d = ctx->process_ctx_->distance[i];
+                    offset += snprintf(buf + offset, sizeof(buf) - offset,
+                                       "%s{\"id\":%ld,\"valid\":%s,\"ts\":%ld,\"xplacement\":%lf,\"yplacement\":%lf,\"zplacement\":%lf}",
+                                       (i == 0 ? "" : ","),
+                                       (long)d.id,
+                                       d.valid ? "true" : "false",
+                                       (long)d.timestamp,
+                                       d.xplacement,
+                                       d.yplacement,
+                                       d.zplacement);
+                }
+
+                snprintf(buf + offset, sizeof(buf) - offset, "]}");
+
                 mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
-                printf("xplacement:%lf\n",distance_data.xplacement);
-                printf("yplacement:%lf\n",distance_data.yplacement);
+
+                printf("[MQTT][DATA] count=%d first_id=%ld x=%lf y=%lf z=%lf\n",
+                       count, (long)first.id, first.xplacement, first.yplacement, first.zplacement);
             }
         }
 
@@ -70,6 +218,8 @@ void *mqtt_publish_thread(void *arg)
 void *mqtt_receive_thread(void *arg)
 {
     VideoMQTTContext *ctx = (VideoMQTTContext *)arg;
+    (void)ctx;
+    return NULL;
 }
 
 static int32_t set_cfg_contrast_camera(uint64_t userID, uint8_t contrast) {
@@ -85,7 +235,6 @@ static int32_t set_cfg_contrast_camera(uint64_t userID, uint8_t contrast) {
     printf("UNIV_DEV_SetConfig retCode[%d]\n", ret);
     return ret;
 }
-
 
 static int32_t set_cfg_brightness_camera(uint64_t userID, uint8_t brightness) {
     UNIV_DEV_CAMERA_PARAM cfg = {0};
@@ -144,12 +293,17 @@ static int32_t set_cfg_camera_focus(uint64_t userID, UNIV_DEV_CAMERA_FOCUS *cfg_
 static void interceptor_handler(void *client, message_data_t *msg)
 {
     (void)client;
-    MQTT_LOG_I("-----------------------------------------------------------------------------------");
-    MQTT_LOG_I("%s:%d %s()...\ntopic: %s\nmessage:%s", __FILE__, __LINE__, __FUNCTION__, msg->topic_name, (char *)msg->message->payload);
-    MQTT_LOG_I("-----------------------------------------------------------------------------------");
 
-    // 根据指令修改相机参数
-    char *json_data = (char *)msg->message->payload;
+    int payload_len = msg->message->payloadlen;
+    char *json_data = (char *)malloc(payload_len + 1);
+    if (!json_data) return;
+
+    memcpy(json_data, msg->message->payload, payload_len);
+    json_data[payload_len] = '\0';
+
+    MQTT_LOG_I("-----------------------------------------------------------------------------------");
+    MQTT_LOG_I("%s:%d %s()...\ntopic: %s\nmessage:%s", __FILE__, __LINE__, __FUNCTION__, msg->topic_name, json_data);
+    MQTT_LOG_I("-----------------------------------------------------------------------------------");
 
     cJSON *root = cJSON_Parse(json_data);
     if (root == NULL)
@@ -157,53 +311,148 @@ static void interceptor_handler(void *client, message_data_t *msg)
         const char *error_ptr = cJSON_GetErrorPtr();
         if (error_ptr != NULL)
         {
-            fprintf(stderr, "解析JSON错误: %s\n", error_ptr);
+            fprintf(stderr, "[MQTT] 解析 JSON 错误: %s\n", error_ptr);
         }
+        free(json_data);
         return;
     }
 
-    // 提取 imaging_params 字段
-    cJSON *imaging_params = cJSON_GetObjectItem(root, "imaging_params");
-    if (imaging_params != NULL)
+    if (strcmp(msg->topic_name, ROI_TOPIC) == 0)
     {
-        cJSON *brightness = cJSON_GetObjectItem(imaging_params, "brightness");
-        if (brightness != NULL)
-        {
-            printf("brightness (数字): %f\n", brightness->valuedouble);
+        handle_roi_config(root);
+        cJSON_Delete(root);
+        free(json_data);
+        return;
+    }
 
-            // 相机驱动函数调用
-            if (g_mqtt_ctx == NULL || g_mqtt_ctx->unicamera_ctx_ == NULL || g_mqtt_ctx->unicamera_ctx_->userID == 0)
+    // 相机参数配置需要相机已经初始化。
+    if (g_mqtt_ctx == NULL || g_mqtt_ctx->unicamera_ctx_ == NULL || g_mqtt_ctx->unicamera_ctx_->userID == 0)
+    {
+        printf("[MQTT] 相机未初始化，无法设置参数。\n");
+        cJSON_Delete(root);
+        free(json_data);
+        return;
+    }
+
+    uint64_t userID = g_mqtt_ctx->unicamera_ctx_->userID;
+
+    // ==========================================
+    // 模块 A: 解析并下发相机核心参数 (camera_param)
+    // ==========================================
+    cJSON *camera_param = cJSON_GetObjectItem(root, "camera_param");
+    if (camera_param != NULL)
+    {
+        cJSON *fullParam = cJSON_GetObjectItem(camera_param, "fullParam");
+        if (fullParam != NULL)
+        {
+            // 【核心模式：Read-Modify-Write】
+            UNIV_DEV_CAMERA_PARAM cfg = {0};
+            cfg.scene = -1; 
+            int32_t ret = UNIV_DEV_GetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+            
+            if (ret == 0) // 获取成功才进行修改
             {
-                return;
+                // --- 提取基础参数 (Basic) ---
+                cJSON *basic = cJSON_GetObjectItem(fullParam, "basic");
+                if (basic)
+                {
+                    // 图像调节 (videoEffect)
+                    cJSON *videoEffect = cJSON_GetObjectItem(basic, "videoEffect");
+                    if (videoEffect) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(videoEffect, "brightness"))) cfg.fullParam.basic.videoEffect.brightness = item->valueint;
+                        if ((item = cJSON_GetObjectItem(videoEffect, "contrast")))   cfg.fullParam.basic.videoEffect.contrast = item->valueint;
+                        if ((item = cJSON_GetObjectItem(videoEffect, "saturation"))) cfg.fullParam.basic.videoEffect.saturation = item->valueint;
+                        if ((item = cJSON_GetObjectItem(videoEffect, "sharpness")))  cfg.fullParam.basic.videoEffect.sharpness = item->valueint;
+                        if ((item = cJSON_GetObjectItem(videoEffect, "hue")))        cfg.fullParam.basic.videoEffect.hue = item->valueint;
+                    }
+                    
+                    // 曝光参数 (exposure)
+                    cJSON *exposure = cJSON_GetObjectItem(basic, "exposure");
+                    if (exposure) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(exposure, "mode")))    cfg.fullParam.basic.exposure.mode = item->valueint;
+                        if ((item = cJSON_GetObjectItem(exposure, "shutter"))) cfg.fullParam.basic.exposure.shutter = item->valueint;
+                        if ((item = cJSON_GetObjectItem(exposure, "gain")))    cfg.fullParam.basic.exposure.gain = item->valueint;
+                    }
+                    
+                    // 白平衡 (whiteBalance)
+                    cJSON *whiteBalance = cJSON_GetObjectItem(basic, "whiteBalance");
+                    if (whiteBalance) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(whiteBalance, "mode")))  cfg.fullParam.basic.whiteBalance.mode = item->valueint;
+                        if ((item = cJSON_GetObjectItem(whiteBalance, "rGain"))) cfg.fullParam.basic.whiteBalance.rGain = item->valueint;
+                        if ((item = cJSON_GetObjectItem(whiteBalance, "bGain"))) cfg.fullParam.basic.whiteBalance.bGain = item->valueint;
+                    }
+                }
+
+                // --- 提取额外参数 (Extra) ---
+                cJSON *extra = cJSON_GetObjectItem(fullParam, "extra");
+                if (extra)
+                {
+                    // 聚焦 (focus)
+                    cJSON *focus = cJSON_GetObjectItem(extra, "focus");
+                    if (focus) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(focus, "mode")))        cfg.fullParam.extra.focus.mode = item->valueint;
+                        if ((item = cJSON_GetObjectItem(focus, "sensitivity"))) cfg.fullParam.extra.focus.sensitivity = item->valueint;
+                    }
+
+                    // 镜像 (mirror)
+                    cJSON *mirror = cJSON_GetObjectItem(extra, "mirror");
+                    if (mirror) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(mirror, "mode"))) cfg.fullParam.extra.mirror.mode = item->valueint;
+                    }
+
+                    // 旋转 (rotate)
+                    cJSON *rotate = cJSON_GetObjectItem(extra, "rotate");
+                    if (rotate) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(rotate, "mode"))) cfg.fullParam.extra.rotate.mode = item->valueint;
+                    }
+
+                    // 日夜切换 (dayNightSwitch)
+                    cJSON *dayNightSwitch = cJSON_GetObjectItem(extra, "dayNightSwitch");
+                    if (dayNightSwitch) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(dayNightSwitch, "mode"))) cfg.fullParam.extra.dayNightSwitch.mode = item->valueint;
+                    }
+
+                    // 阴影校正 (shadingCorrection)
+                    cJSON *shadingCorrection = cJSON_GetObjectItem(extra, "shadingCorrection");
+                    if (shadingCorrection) {
+                        cJSON *item;
+                        if ((item = cJSON_GetObjectItem(shadingCorrection, "mode"))) cfg.fullParam.extra.shadingCorrection.mode = item->valueint;
+                    }
+                }
+
+                // 将整合好的配置一次性下发给相机
+                ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_CAMERA, &cfg, sizeof(cfg));
+                printf("[MQTT] 已下发全量参数配置, UNIV_DEV_SetConfig (CAMERA) retCode[%d]\n", ret);
             }
-            set_cfg_brightness_camera(g_mqtt_ctx->unicamera_ctx_->userID, (int)brightness->valuedouble);
+            else
+            {
+                printf("[MQTT] 获取相机当前参数失败 (retCode=%d)，放弃本次参数覆盖。\n", ret);
+            }
         }
     }
 
-    // 提取 focus_params 字段
-    cJSON *focus_params = cJSON_GetObjectItem(root, "focus_params");
-    if(focus_params != NULL){
-        cJSON *mode = cJSON_GetObjectItem(focus_params, "mode");
-        cJSON *initialize = cJSON_GetObjectItem(focus_params, "initialize");
-        cJSON *sensitivity = cJSON_GetObjectItem(focus_params, "sensitivity");
-        cJSON *minFocusLength = cJSON_GetObjectItem(focus_params, "minFocusLength");
-        cJSON *ratioLimit = cJSON_GetObjectItem(focus_params, "ratioLimit");
-        cJSON *ratioShow = cJSON_GetObjectItem(focus_params, "ratioShow");
-        cJSON *alg = cJSON_GetObjectItem(focus_params, "alg");
-        cJSON *zoom_ration = cJSON_GetObjectItem(focus_params, "zoom_ration");
-
-        UNIV_DEV_CAMERA_FOCUS cfg_focus = {0};
-        cfg_focus.mode = mode->valueint;
-        cfg_focus.initialize = initialize->valueint;
-        cfg_focus.sensitivity = sensitivity->valueint;
-        cfg_focus.minFocusLength = minFocusLength->valueint;
-        cfg_focus.ratioLimit = ratioLimit->valueint;
-        cfg_focus.ratioShow = ratioShow->valueint;
-        cfg_focus.alg = alg->valueint;
-        set_cfg_camera_focus(g_mqtt_ctx->unicamera_ctx_->userID, &cfg_focus, zoom_ration->valueint);
+    // ==========================================
+    // 模块 B: 解析并下发云台倍率 (zoom_ratio)
+    // ==========================================
+    cJSON *zoom_ratio = cJSON_GetObjectItem(root, "zoom_ratio");
+    if (zoom_ratio != NULL)
+    {
+        uint32_t zoom_val = (uint32_t)zoom_ratio->valueint;
+        int32_t ret = UNIV_DEV_SetConfig(userID, UNIV_CFG_PTZ_ZOOM_RATION, &zoom_val, sizeof(zoom_val));
+        printf("[MQTT] 已下发 Zoom 倍率[%d], UNIV_DEV_SetConfig (ZOOM) retCode[%d]\n", zoom_val, ret);
     }
 
+
+
     cJSON_Delete(root);
+    free(json_data);
 }
 
 VideoMQTTContext *video_mqtt_create(void)
@@ -224,12 +473,9 @@ int video_mqtt_init(VideoMQTTContext *ctx)
 
     ctx->client = mqtt_lease();
 
-    //  Username "MQTT2"
-    //  Password "123456"
-    //  Clientid "mqttx_3bd29b3d"
-    strcpy(ctx->Username, "MQTT2");
-    strcpy(ctx->Password, "123456");
-    strcpy(ctx->Clientid, "mqttx_3bd29b3d");
+    strcpy(ctx->Username, "SQ");
+    strcpy(ctx->Password, "hustb226");
+    strcpy(ctx->Clientid, "mqttx_281dc505");
 
     // 设置MQTT三元组
     mqtt_set_port(ctx->client, PORT);
@@ -258,11 +504,14 @@ int video_mqtt_open(VideoMQTTContext *ctx)
     ret = mqtt_connect(ctx->client);
     if (ret != 0)
     {
+        printf("mqtt connect no\n");
         return -1;
     }
+    printf("mqtt connect ok\n");
 
     // 消息订阅
     mqtt_subscribe(ctx->client, CAMERA_TOPIC, QOS0, interceptor_handler);
+    mqtt_subscribe(ctx->client, ROI_TOPIC, QOS0, interceptor_handler);
     g_mqtt_ctx = ctx;
 
     ctx->is_opened = 1;
@@ -275,6 +524,7 @@ int video_mqtt_open(VideoMQTTContext *ctx)
         mqtt_disconnect(ctx->client);
         return -1;
     }
+    printf("mqtt open ok\n");
 
     return 0;
 }
@@ -292,10 +542,20 @@ void video_mqtt_destory(VideoMQTTContext *ctx)
 
 int video_mqtt_set_unicamera_ctx(VideoMQTTContext *ctx, VideoNetCaptureContext *unicamera_ctx_)
 {
+    if(unicamera_ctx_==NULL)
+    {
+        return -1;
+    }
     ctx->unicamera_ctx_ = unicamera_ctx_;
+    return 0; // ������ 修复无返回值警告
 }
 
 int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *process_ctx)
 {
+    if(process_ctx==NULL)
+    {
+        return -1;
+    }
     ctx->process_ctx_ = process_ctx;
+    return 0; // ������ 修复无返回值警告
 }

@@ -34,6 +34,15 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
                                          uint8_t *pData,
                                          uint32_t dataSize)
 {
+    int current_qlen = capture_ctx->output_buffer->count; // ※注：请替换为你实际获取队列长度的变量或函数
+    if (current_qlen > 30) 
+    {
+        // 打印一个警告（可选，可以限制打印频率防刷屏）
+        printf("[WARN] 缓冲区堆积(%d 帧), 触发丢帧保护!\n", current_qlen);
+        return; // 直接返回，不 malloc，不进队列！
+    }
+
+
 
     if (dataType == 'I')
     {

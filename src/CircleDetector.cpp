@@ -707,52 +707,52 @@ std::vector<DetectedMarker> CircleMarkerDetector::detect(const cv::Mat& image) {
     long us_total = us_preprocess + us_gray + us_canny
                   + us_find_contours + us_loop_total;
 
-    // 计算各阶段占比
-    auto pct = [&](long us) -> float {
-        return (us_total > 0) ? (100.0f * us / us_total) : 0.0f;
-    };
+    // // 计算各阶段占比
+    // auto pct = [&](long us) -> float {
+    //     return (us_total > 0) ? (100.0f * us / us_total) : 0.0f;
+    // };
 
-    printf("\n");
-    printf("┌─────────────────────────────────────────────────────────┐\n");
-    printf("│                  detect() 耗时分析报告                   │\n");
-    printf("├─────────────────────────────────────────────────────────┤\n");
-    printf("│  图像尺寸    : %d x %d                                   \n",
-           image.cols, image.rows);
-    printf("│  轮廓总数    : %-5zu  参与拟合: %-5d                     \n",
-           contours.size(), cnt_contour_total);
-    printf("│  拟合成功    : %-5d  验证通过: %-5d  最终标记: %-5d     \n",
-           cnt_fit_pass, cnt_validate_pass, (int)markers.size());
-    printf("├──────────────────┬────────────┬──────────┬──────────────┤\n");
-    printf("│  阶段            │  耗时(us)  │  耗时ms  │  占比        │\n");
-    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
-    printf("│  预处理(高斯等)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_preprocess,    us_preprocess    / 1000.0f, pct(us_preprocess));
-    printf("│  灰度转换        │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_gray,          us_gray          / 1000.0f, pct(us_gray));
-    printf("│  Canny边缘       │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_canny,         us_canny         / 1000.0f, pct(us_canny));
-    printf("│  findContours    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_find_contours, us_find_contours / 1000.0f, pct(us_find_contours));
-    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
-    printf("│  椭圆循环(合计)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_loop_total,    us_loop_total    / 1000.0f, pct(us_loop_total));
-    printf("│  ├ fitEllipse    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_fit_total,     us_fit_total     / 1000.0f, pct(us_fit_total));
-    printf("│  ├ calcFitError  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_error_total,   us_error_total   / 1000.0f, pct(us_error_total));
-    printf("│  ├ validateEllip │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_validate_total,us_validate_total/ 1000.0f, pct(us_validate_total));
-    if (params_.check_coding_dot) {
-    printf("│  └ isCodingDot   │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
-           us_coding_total,  us_coding_total  / 1000.0f, pct(us_coding_total));
-    }
-    printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
-    printf("│  ★ detect总耗时  │ %8ld   │ %6.2f   │  100.0 %%    │\n",
-           us_total,         us_total         / 1000.0f);
-    printf("│  ★ 理论最大帧率  │            │          │  %6.1f fps  │\n",
-           1000000.0f / us_total);
-    printf("└──────────────────┴────────────┴──────────┴──────────────┘");
-    printf("");
+    // printf("\n");
+    // printf("┌─────────────────────────────────────────────────────────┐\n");
+    // printf("│                  detect() 耗时分析报告                   │\n");
+    // printf("├─────────────────────────────────────────────────────────┤\n");
+    // printf("│  图像尺寸    : %d x %d                                   \n",
+    //        image.cols, image.rows);
+    // printf("│  轮廓总数    : %-5zu  参与拟合: %-5d                     \n",
+    //        contours.size(), cnt_contour_total);
+    // printf("│  拟合成功    : %-5d  验证通过: %-5d  最终标记: %-5d     \n",
+    //        cnt_fit_pass, cnt_validate_pass, (int)markers.size());
+    // printf("├──────────────────┬────────────┬──────────┬──────────────┤\n");
+    // printf("│  阶段            │  耗时(us)  │  耗时ms  │  占比        │\n");
+    // printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    // printf("│  预处理(高斯等)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_preprocess,    us_preprocess    / 1000.0f, pct(us_preprocess));
+    // printf("│  灰度转换        │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_gray,          us_gray          / 1000.0f, pct(us_gray));
+    // printf("│  Canny边缘       │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_canny,         us_canny         / 1000.0f, pct(us_canny));
+    // printf("│  findContours    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_find_contours, us_find_contours / 1000.0f, pct(us_find_contours));
+    // printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    // printf("│  椭圆循环(合计)  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_loop_total,    us_loop_total    / 1000.0f, pct(us_loop_total));
+    // printf("│  ├ fitEllipse    │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_fit_total,     us_fit_total     / 1000.0f, pct(us_fit_total));
+    // printf("│  ├ calcFitError  │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_error_total,   us_error_total   / 1000.0f, pct(us_error_total));
+    // printf("│  ├ validateEllip │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_validate_total,us_validate_total/ 1000.0f, pct(us_validate_total));
+    // if (params_.check_coding_dot) {
+    // printf("│  └ isCodingDot   │ %8ld   │ %6.2f   │  %5.1f %%    │\n",
+    //        us_coding_total,  us_coding_total  / 1000.0f, pct(us_coding_total));
+    // }
+    // printf("├──────────────────┼────────────┼──────────┼──────────────┤\n");
+    // printf("│  ★ detect总耗时  │ %8ld   │ %6.2f   │  100.0 %%    │\n",
+    //        us_total,         us_total         / 1000.0f);
+    // printf("│  ★ 理论最大帧率  │            │          │  %6.1f fps  │\n",
+    //        1000000.0f / us_total);
+    // printf("└──────────────────┴────────────┴──────────┴──────────────┘");
+    // printf("");
 
     return markers;
 }
