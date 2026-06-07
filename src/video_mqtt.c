@@ -73,51 +73,43 @@ static void handle_roi_config(cJSON *root)
     cJSON *roi_type = cJSON_GetObjectItem(root, "roi_type");
     const char *type_str = (roi_type && cJSON_IsString(roi_type)) ? roi_type->valuestring : "";
 
-    // 新前端多测点格式：{ roi_type:"measure_points", count:n, points:[...] }
-    cJSON *points = cJSON_GetObjectItem(root, "points");
-    if (points && cJSON_IsArray(points))
+    // v7.3：只接受统一后的多测点格式：
+    // {"roi_type":"measure_points", "count":n, "points":[...]}
+    if (strcmp(type_str, "measure_points") != 0)
     {
-        int n = cJSON_GetArraySize(points);
-        for (int i = 0; i < n && tmp_count < MAX_MEASURE_ROIS; ++i)
-        {
-            cJSON *p = cJSON_GetArrayItem(points, i);
-            if (!p || !cJSON_IsObject(p)) continue;
-
-            MeasureROI roi;
-            memset(&roi, 0, sizeof(roi));
-            roi.id = json_get_int(p, "id", tmp_count + 1);
-            roi.enabled = json_get_enabled(p, "enabled", 1);
-            roi.norm_x = clamp01(json_get_double(p, "norm_x", 0.0));
-            roi.norm_y = clamp01(json_get_double(p, "norm_y", 0.0));
-            roi.norm_w = clamp01(json_get_double(p, "norm_w", 0.0));
-            roi.norm_h = clamp01(json_get_double(p, "norm_h", 0.0));
-
-            if (roi.enabled && roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
-            {
-                tmp_rois[tmp_count++] = roi;
-            }
-        }
+        printf("[MQTT][ROI] ROI 格式错误：roi_type=%s，v7.3 仅支持 measure_points。\n", type_str);
+        return;
     }
-    // 兼容旧单 ROI 格式：{ roi_type:"target_fitting", norm_x, norm_y, norm_w, norm_h }
-    else if (cJSON_GetObjectItem(root, "norm_x") && cJSON_GetObjectItem(root, "norm_y"))
+
+    cJSON *points = cJSON_GetObjectItem(root, "points");
+    if (!points || !cJSON_IsArray(points))
     {
+        printf("[MQTT][ROI] ROI 格式错误：缺少 points 数组。\n");
+        return;
+    }
+
+    int n = cJSON_GetArraySize(points);
+    for (int i = 0; i < n && tmp_count < MAX_MEASURE_ROIS; ++i)
+    {
+        cJSON *p = cJSON_GetArrayItem(points, i);
+        if (!p || !cJSON_IsObject(p))
+        {
+            continue;
+        }
+
         MeasureROI roi;
         memset(&roi, 0, sizeof(roi));
-        roi.id = 1;
-        roi.enabled = 1;
-        roi.norm_x = clamp01(json_get_double(root, "norm_x", 0.0));
-        roi.norm_y = clamp01(json_get_double(root, "norm_y", 0.0));
-        roi.norm_w = clamp01(json_get_double(root, "norm_w", 1.0));
-        roi.norm_h = clamp01(json_get_double(root, "norm_h", 1.0));
-        if (roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
+        roi.id = json_get_int(p, "id", tmp_count + 1);
+        roi.enabled = json_get_enabled(p, "enabled", 1);
+        roi.norm_x = clamp01(json_get_double(p, "norm_x", 0.0));
+        roi.norm_y = clamp01(json_get_double(p, "norm_y", 0.0));
+        roi.norm_w = clamp01(json_get_double(p, "norm_w", 0.0));
+        roi.norm_h = clamp01(json_get_double(p, "norm_h", 0.0));
+
+        if (roi.enabled && roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
         {
             tmp_rois[tmp_count++] = roi;
         }
-    }
-    else
-    {
-        printf("[MQTT][ROI] 未识别的 ROI JSON，roi_type=%s\n", type_str);
-        return;
     }
 
     pthread_mutex_lock(&process_ctx->roi_mutex);
@@ -146,7 +138,7 @@ void *mqtt_publish_thread(void *arg)
 {
     VideoMQTTContext *ctx = (VideoMQTTContext *)arg;
 
-    char buf[4096] = {0};
+    char buf[16384] = {0};
     mqtt_message_t msg;
     memset(&msg, 0, sizeof(msg));
 
@@ -174,6 +166,7 @@ void *mqtt_publish_thread(void *arg)
                                    "{\"type\":\"measure_points_data\","
                                    "\"id\":\"%ld\","
                                    "\"ts\":%ld,"
+                                   "\"time_str\":\"%s\","
                                    "\"xplacement\":%lf,"
                                    "\"yplacement\":%lf,"
                                    "\"zplacement\":%lf,"
@@ -181,6 +174,7 @@ void *mqtt_publish_thread(void *arg)
                                    "\"points\":[",
                                    (long)first.id,
                                    (long)first.timestamp,
+                                   first.time_str,
                                    first.xplacement,
                                    first.yplacement,
                                    first.zplacement,
@@ -190,11 +184,12 @@ void *mqtt_publish_thread(void *arg)
                 {
                     VideoDistance d = ctx->process_ctx_->distance[i];
                     offset += snprintf(buf + offset, sizeof(buf) - offset,
-                                       "%s{\"id\":%ld,\"valid\":%s,\"ts\":%ld,\"xplacement\":%lf,\"yplacement\":%lf,\"zplacement\":%lf}",
+                                       "%s{\"id\":%ld,\"valid\":%s,\"ts\":%ld,\"time_str\":\"%s\",\"xplacement\":%lf,\"yplacement\":%lf,\"zplacement\":%lf}",
                                        (i == 0 ? "" : ","),
                                        (long)d.id,
                                        d.valid ? "true" : "false",
                                        (long)d.timestamp,
+                                       d.time_str,
                                        d.xplacement,
                                        d.yplacement,
                                        d.zplacement);
@@ -547,7 +542,7 @@ int video_mqtt_set_unicamera_ctx(VideoMQTTContext *ctx, VideoNetCaptureContext *
         return -1;
     }
     ctx->unicamera_ctx_ = unicamera_ctx_;
-    return 0; // ������ 修复无返回值警告
+    return 0; // 🚀 修复无返回值警告
 }
 
 int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *process_ctx)
@@ -557,5 +552,5 @@ int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *proce
         return -1;
     }
     ctx->process_ctx_ = process_ctx;
-    return 0; // ������ 修复无返回值警告
+    return 0; // 🚀 修复无返回值警告
 }

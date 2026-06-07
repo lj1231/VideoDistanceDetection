@@ -7,26 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define _POSIX_C_SOURCE 199309L
 #include <time.h>
 
-
-static uint64_t latency_mono_time_us_c(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
-}
-
-static double latency_us_to_ms(uint64_t us)
-{
-    return (double)us / 1000.0;
-}
-
-static uint64_t latency_elapsed_us(uint64_t begin_us, uint64_t end_us)
-{
-    return (end_us >= begin_us) ? (end_us - begin_us) : 0;
-}
 
 VideoProcessContext *video_process_create(int worker_count)
 {
@@ -52,6 +34,8 @@ VideoProcessContext *video_process_create(int worker_count)
     ctx->is_opened = 0;
     ctx->roi_count = 0;
     ctx->count = 0;
+    ctx->frame_timestamp = 0;
+    memset(ctx->frame_time_str, 0, sizeof(ctx->frame_time_str));
 
     pthread_mutex_init(&ctx->stats_mutex, NULL);
     pthread_mutex_init(&ctx->roi_mutex, NULL);
@@ -170,7 +154,6 @@ void *process_worker_thread(void *arg)
         }
 
         // 实时策略：如果输入队列里还有积压帧，丢掉旧帧，只保留最新帧。
-        // 这样处理线程不会追历史帧，画面动作不会越积越慢。
         ImageFrame latest = frame;
         ImageFrame old_frame;
         memset(&old_frame, 0, sizeof(ImageFrame));
@@ -193,34 +176,19 @@ void *process_worker_thread(void *arg)
         }
         frame = latest;
 
-        uint64_t t_process_begin = latency_mono_time_us_c();
-        double cap_age_before_process_ms = frame.timestamp > 0
-            ? latency_us_to_ms(latency_elapsed_us(frame.timestamp, t_process_begin))
-            : -1.0;
-        int input_q_after_drain = ctx->input_buffer ? buffer_get_count(ctx->input_buffer) : -1;
-
         double x[MAX_DISTANCE_RESULTS] = {0};
         double y[MAX_DISTANCE_RESULTS] = {0};
         double z[MAX_DISTANCE_RESULTS] = {0};
 
         int ret = process_image_frame_distance(ctx, &frame, x, y, z, &ctx->count);
-        uint64_t t_process_end = latency_mono_time_us_c();
-        double process_ms = latency_us_to_ms(latency_elapsed_us(t_process_begin, t_process_end));
-        double cap_age_after_process_ms = frame.timestamp > 0
-            ? latency_us_to_ms(latency_elapsed_us(frame.timestamp, t_process_end))
-            : -1.0;
-
         if (ret < 0)
         {
             static int process_fail_log_count = 0;
             if ((++process_fail_log_count % 20) == 1)
             {
-                printf("[LAT][process][fail] fn=%d dropped=%d in_q_after_drain=%d cap_age_before=%.2fms process=%.2fms ret=%d\n",
+                printf("[process][fail] fn=%d dropped=%d ret=%d\n",
                        frame.frame_number,
                        dropped_input,
-                       input_q_after_drain,
-                       cap_age_before_process_ms,
-                       process_ms,
                        ret);
                 fflush(stdout);
             }
@@ -235,7 +203,8 @@ void *process_worker_thread(void *arg)
 
         for (int i = 0; i < ctx->count; i++)
         {
-            ctx->distance[i].timestamp = frame.timestamp;
+            ctx->distance[i].timestamp = ctx->frame_timestamp;
+            snprintf(ctx->distance[i].time_str, sizeof(ctx->distance[i].time_str), "%s", ctx->frame_time_str);
             ctx->distance[i].xplacement = x[i];
             ctx->distance[i].yplacement = y[i];
             ctx->distance[i].zplacement = z[i];
@@ -246,11 +215,7 @@ void *process_worker_thread(void *arg)
             }
         }
 
-        // 推送到编码队列。队列满则直接丢弃当前处理结果，禁止阻塞处理线程。
         int push_ok = 0;
-        int output_q_before_push = ctx->output_buffer ? buffer_get_count(ctx->output_buffer) : -1;
-        uint64_t t_push_begin = latency_mono_time_us_c();
-
         if (ctx->output_buffer)
         {
             if (buffer_try_push(ctx->output_buffer, frame) != 0)
@@ -273,36 +238,15 @@ void *process_worker_thread(void *arg)
             image_frame_release(&frame);
         }
 
-        uint64_t t_push_end = latency_mono_time_us_c();
-        int output_q_after_push = ctx->output_buffer ? buffer_get_count(ctx->output_buffer) : -1;
-        double push_ms = latency_us_to_ms(latency_elapsed_us(t_push_begin, t_push_end));
-        double cap_age_after_push_ms = frame.timestamp > 0
-            ? latency_us_to_ms(latency_elapsed_us(frame.timestamp, t_push_end))
-            : -1.0;
-
-        static int process_latency_log_count = 0;
-        process_latency_log_count++;
-        if ((process_latency_log_count % 50) == 0 ||
-            dropped_input > 1 ||
-            process_ms > 120.0 ||
-            cap_age_after_push_ms > 500.0 ||
-            !push_ok)
+        static int process_log_count = 0;
+        if ((++process_log_count % 100) == 0 || !push_ok)
         {
-            printf("[LAT][process] fn=%d dropped=%d in_q_after_drain=%d out_q_before=%d out_q_after=%d "
-                   "cap_age_before=%.2fms cap_age_after_process=%.2fms cap_age_after_push=%.2fms "
-                   "process=%.2fms push=%.2fms push_ok=%d count=%d\n",
+            printf("[process] fn=%d dropped=%d push_ok=%d count=%d time=%s\n",
                    frame.frame_number,
                    dropped_input,
-                   input_q_after_drain,
-                   output_q_before_push,
-                   output_q_after_push,
-                   cap_age_before_process_ms,
-                   cap_age_after_process_ms,
-                   cap_age_after_push_ms,
-                   process_ms,
-                   push_ms,
                    push_ok,
-                   ctx->count);
+                   ctx->count,
+                   ctx->frame_time_str);
             fflush(stdout);
         }
     }

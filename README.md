@@ -80,16 +80,6 @@ config/video_config.txt          -> VideoDistanceDetection/config/video_config.t
 6. `video_config.txt`：
    - `streamSmooth` 从 `90` 改为 `0`，降低相机端平滑/缓存倾向。
 
-## 编译建议
-
-```bash
-cd ~/Desktop/code/VideoDistanceDetection/test/test_handware
-rm -rf build
-mkdir build
-cd build
-cmake ..
-make -j4
-```
 
 ## 验证方法
 
@@ -189,16 +179,6 @@ server/templates/index.html     -> Flask 模板 index.html
 
 没有测点框或没有框内椭圆时，边缘端不发布该报文。
 
-## 编译建议
-
-```bash
-cd ~/Desktop/code/VideoDistanceDetection/test/test_handware
-rm -rf build
-mkdir build
-cd build
-cmake ..
-make -j4
-```
 
 ## 验证建议
 
@@ -280,10 +260,45 @@ config/video_config.txt    -> streamSmooth 保持 90
 1. `cap_age_in` 已经很大：问题在相机 SDK 输出、capture 队列或相机内部缓存。
 2. `decode/detect_filter/draw_ts_convert` 很大：问题在边缘端解码/检测/转换。
 3. `[process] out_q_before` 经常为满，`push_ok=0`：编码器跟不上。
-4. `[encoder] cap_age_after_write` 很小，但网页变化慢：问题在 RTMP/Nginx/HTTP-FLV/浏览器。
+4. `[encoder] cap_age_after_write` 很小，但网页变化慢：问题在 RTMP/Nginx/HT
+
+TP-FLV/浏览器。
 5. 红色时间戳与电脑时间接近，但画面内容变化慢：时间戳加得靠后，说明后半段低延迟；旧画面更可能来自相机/SDK 输出缓存。
 
-## 编译
+
+# v7.3 可替换文件包
+
+## v7.3 修改目标
+
+1. 时间戳精简：只保留边缘端处理完成时间，即视频右上角红色时间戳。
+2. MQTT `/distance` 中 `ts` 改为边缘端处理完成时间，单位 ms；同时新增 `time_str`，格式为 `YYYY-MM-DD HH:MM:SS.mmm`。
+3. 删除 v7.2 中用于延迟定位的 `[LAT]` 日志和相关延迟计算变量。
+4. ROI 配置统一为多测点格式：`{"roi_type":"measure_points","count":n,"points":[...]}`。
+5. 删除边缘端 `video_mqtt.c::handle_roi_config()` 中旧单 ROI 格式兼容逻辑。
+6. 前端曲线横轴优先使用边缘端红色时间戳。
+
+## 替换路径
+
+### 边缘端 VideoDistanceDetection
+
+```text
+include/video_net_process.h  -> include/video_net_process.h
+src/video_net_capture.cpp    -> src/video_net_capture.cpp
+src/video_net_process.c      -> src/video_net_process.c
+src/image_process.cpp        -> src/image_process.cpp
+src/video_mqtt.c             -> src/video_mqtt.c
+src/video_net_encoder.cpp    -> src/video_net_encoder.cpp
+config/video_config.txt      -> config/video_config.txt
+```
+
+### 服务器 kdy_server
+
+```text
+app.py                       -> app.py
+templates/index.html         -> templates/index.html
+```
+
+## 编译边缘端
 
 ```bash
 cd ~/Desktop/code/VideoDistanceDetection/test/test_handware
@@ -293,4 +308,30 @@ cd build
 cmake ..
 make -j4
 ./test
+```
+
+## MQTT 数据格式示例
+
+```json
+{
+  "type": "measure_points_data",
+  "id": "1",
+  "ts": 1780801234567,
+  "time_str": "2026-06-07 09:30:34.567",
+  "xplacement": -0.027794,
+  "yplacement": 0.031451,
+  "zplacement": 3.133274,
+  "count": 1,
+  "points": [
+    {
+      "id": 1,
+      "valid": true,
+      "ts": 1780801234567,
+      "time_str": "2026-06-07 09:30:34.567",
+      "xplacement": -0.027794,
+      "yplacement": 0.031451,
+      "zplacement": 3.133274
+    }
+  ]
+}
 ```

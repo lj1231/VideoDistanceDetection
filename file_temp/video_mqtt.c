@@ -98,22 +98,22 @@ static void handle_roi_config(cJSON *root)
             }
         }
     }
-    // 兼容旧单 ROI 格式：{ roi_type:"target_fitting", norm_x, norm_y, norm_w, norm_h }
-    else if (cJSON_GetObjectItem(root, "norm_x") && cJSON_GetObjectItem(root, "norm_y"))
-    {
-        MeasureROI roi;
-        memset(&roi, 0, sizeof(roi));
-        roi.id = 1;
-        roi.enabled = 1;
-        roi.norm_x = clamp01(json_get_double(root, "norm_x", 0.0));
-        roi.norm_y = clamp01(json_get_double(root, "norm_y", 0.0));
-        roi.norm_w = clamp01(json_get_double(root, "norm_w", 1.0));
-        roi.norm_h = clamp01(json_get_double(root, "norm_h", 1.0));
-        if (roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
-        {
-            tmp_rois[tmp_count++] = roi;
-        }
-    }
+    // // 兼容旧单 ROI 格式：{ roi_type:"target_fitting", norm_x, norm_y, norm_w, norm_h }
+    // else if (cJSON_GetObjectItem(root, "norm_x") && cJSON_GetObjectItem(root, "norm_y"))
+    // {
+    //     MeasureROI roi;
+    //     memset(&roi, 0, sizeof(roi));
+    //     roi.id = 1;
+    //     roi.enabled = 1;
+    //     roi.norm_x = clamp01(json_get_double(root, "norm_x", 0.0));
+    //     roi.norm_y = clamp01(json_get_double(root, "norm_y", 0.0));
+    //     roi.norm_w = clamp01(json_get_double(root, "norm_w", 1.0));
+    //     roi.norm_h = clamp01(json_get_double(root, "norm_h", 1.0));
+    //     if (roi.norm_w > 0.0001 && roi.norm_h > 0.0001)
+    //     {
+    //         tmp_rois[tmp_count++] = roi;
+    //     }
+    // }
     else
     {
         printf("[MQTT][ROI] 未识别的 ROI JSON，roi_type=%s\n", type_str);

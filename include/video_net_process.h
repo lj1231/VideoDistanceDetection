@@ -42,7 +42,8 @@ typedef struct MeasureROI {
 
 typedef struct VideoDistance {
     int64_t id;             // 测点 id
-    int64_t timestamp;      // 时间戳
+    int64_t timestamp;      // 边缘端处理完成时间，单位 ms，与视频右上角红色时间戳对应
+    char time_str[64];      // 边缘端处理完成时间字符串，格式：YYYY-MM-DD HH:MM:SS.mmm
     double xplacement;      // X 方向位置/位移
     double yplacement;      // Y 方向位置/位移
     double zplacement;      // Z 方向位置/位移
@@ -77,6 +78,10 @@ typedef struct VideoProcessContext
     MeasureROI rois[MAX_MEASURE_ROIS];
     int roi_count;
     pthread_mutex_t roi_mutex;
+
+    // 当前处理完成帧的统一时间戳。由 image_process.cpp 生成，和右上角红色时间戳一致。
+    int64_t frame_timestamp;
+    char frame_time_str[64];
 
     // 每帧检测结果。distance[0..count-1] 对应本帧有效测点结果。
     VideoDistance distance[MAX_DISTANCE_RESULTS];

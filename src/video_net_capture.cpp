@@ -22,11 +22,22 @@ struct VideoNetCaptureContext *capture_ctx = NULL;
 
 static int capture_start = 0;
 
-static inline uint64_t mono_time_us(void)
+static int push_frame_nonblocking(ImageFrame *frame)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+    if (!capture_ctx || !capture_ctx->output_buffer || !frame)
+    {
+        return -1;
+    }
+
+    if (buffer_try_push(capture_ctx->output_buffer, *frame) != 0)
+    {
+        image_frame_release(frame);
+        return -1;
+    }
+
+    // 所有权已经转移到队列，避免调用方重复释放。
+    memset(frame, 0, sizeof(ImageFrame));
+    return 0;
 }
 
 static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
@@ -34,15 +45,10 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
                                          uint8_t *pData,
                                          uint32_t dataSize)
 {
-    int current_qlen = capture_ctx->output_buffer->count; // ※注：请替换为你实际获取队列长度的变量或函数
-    if (current_qlen > 30) 
+    if (!capture_ctx || !capture_ctx->is_opened || !capture_ctx->output_buffer)
     {
-        // 打印一个警告（可选，可以限制打印频率防刷屏）
-        printf("[WARN] 缓冲区堆积(%d 帧), 触发丢帧保护!\n", current_qlen);
-        return; // 直接返回，不 malloc，不进队列！
+        return;
     }
-
-
 
     if (dataType == 'I')
     {
@@ -63,7 +69,7 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
             return;
         }
 
-        frame.timestamp = mono_time_us();
+        frame.timestamp = 0;
         frame.size = dataSize;
         frame.width = capture_ctx->video_config.width;
         frame.height = capture_ctx->video_config.height;
@@ -71,9 +77,14 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
         frame.frame_number = capture_ctx->frame_number;
         capture_ctx->frame_number++;
 
-        if (capture_ctx->output_buffer)
+        if (push_frame_nonblocking(&frame) != 0)
         {
-            buffer_push(capture_ctx->output_buffer, frame);
+            static int drop_i_count = 0;
+            if ((++drop_i_count % 100) == 1)
+            {
+                printf("[capture] drop I frame because capture_to_process buffer is full\n");
+            }
+            return;
         }
 
         capture_start = 1;
@@ -98,7 +109,7 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
             return;
         }
 
-        frame.timestamp = mono_time_us();
+        frame.timestamp = 0;
         frame.size = dataSize;
         frame.width = capture_ctx->video_config.width;
         frame.height = capture_ctx->video_config.height;
@@ -106,9 +117,14 @@ static void UNIV_CALLBACK OnRealplayData(uint64_t playHandle,
         frame.frame_number = capture_ctx->frame_number;
         capture_ctx->frame_number++;
 
-        if (capture_ctx->output_buffer)
+        if (push_frame_nonblocking(&frame) != 0)
         {
-            buffer_push(capture_ctx->output_buffer, frame);
+            static int drop_p_count = 0;
+            if ((++drop_p_count % 200) == 1)
+            {
+                printf("[capture] drop P frame because capture_to_process buffer is full\n");
+            }
+            return;
         }
     }
 }
@@ -189,6 +205,8 @@ VideoResult video_net_capture_open(VideoNetCaptureContext *ctx)
         printf("启动时间[%s]\n", device_cfg.startTime);
     }
 
+    ctx->is_opened = 1;
+
     ret = UNIV_DEV_RealPlay(ctx->userID, 0, MAIN, (UNIV_RealDataCallBack)OnRealplayData, &ctx->playHandle);
 
     UNIV_DEV_VIDEO_ENC_PARAM video_cfg = {0};
@@ -223,6 +241,13 @@ VideoResult video_net_capture_open(VideoNetCaptureContext *ctx)
 VideoResult video_net_capture_close(VideoNetCaptureContext *ctx)
 {
     int32_t ret;
+
+    if (!ctx)
+    {
+        return VIDEO_ERROR_INVALID_PARAM;
+    }
+
+    ctx->is_opened = 0;
 
     // 1. 停止视频传输
     ret = UNIV_DEV_StopRealPlay(ctx->playHandle);
