@@ -44,9 +44,11 @@ typedef struct VideoDistance {
     int64_t id;             // 测点 id
     int64_t timestamp;      // 边缘端处理完成时间，单位 ms，与视频右上角红色时间戳对应
     char time_str[64];      // 边缘端处理完成时间字符串，格式：YYYY-MM-DD HH:MM:SS.mmm
-    double xplacement;      // X 方向位置/位移
-    double yplacement;      // Y 方向位置/位移
-    double zplacement;      // Z 方向位置/位移
+    double pixel_x;         // 椭圆靶标中心的图像像素 x 坐标，用于服务器端 ROI 筛选
+    double pixel_y;         // 椭圆靶标中心的图像像素 y 坐标，用于服务器端 ROI 筛选
+    double xplacement;      // 靶标中心在相机坐标系下的 X 位置
+    double yplacement;      // 靶标中心在相机坐标系下的 Y 位置
+    double zplacement;      // 靶标中心在相机坐标系下的 Z 位置
     int valid;              // 1: 有效检测，0: 无效
     char unit[16];          // 单位，如 "m", "mm", "pixel"
 } VideoDistance;
@@ -74,7 +76,8 @@ typedef struct VideoProcessContext
     pthread_mutex_t stats_mutex;
     int is_opened;
 
-    // 多测点 ROI 配置。MQTT 线程写入，图像处理线程读取，必须用 roi_mutex 保护。
+    // v7.5 起 ROI 筛选迁移到服务器端。
+    // 以下字段保留兼容旧代码，但边缘端不再依赖 MQTT /roi 配置进行数据筛选。
     MeasureROI rois[MAX_MEASURE_ROIS];
     int roi_count;
     pthread_mutex_t roi_mutex;

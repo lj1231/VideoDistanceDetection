@@ -149,7 +149,10 @@ void *mqtt_publish_thread(void *arg)
     {
         if (ctx->process_ctx_ != NULL)
         {
+            // int count = ctx->process_ctx_->count;
+
             int count = ctx->process_ctx_->count;
+            if (count > 13) count = 13; // MAX_count, fang zhi MQTT baowen chaochu shang xian
             if (count > MAX_DISTANCE_RESULTS) count = MAX_DISTANCE_RESULTS;
 
             static int mqtt_log_count = 0;
@@ -162,42 +165,40 @@ void *mqtt_publish_thread(void *arg)
             {
                 VideoDistance first = ctx->process_ctx_->distance[0];
                 int offset = 0;
+                // v7.5 修正：MQTT 客户端内部 write buffer 较小，不能发送过长 JSON。
+                // 这里使用紧凑字段名：
+                // px/py = 椭圆中心图像像素坐标；x/y/z = 靶标中心空间坐标。
+                // 服务器 app.py 已兼容 px/py 与 pixel_x/pixel_y 两种字段。
                 offset += snprintf(buf + offset, sizeof(buf) - offset,
                                    "{\"type\":\"measure_points_data\","
-                                   "\"id\":\"%ld\","
                                    "\"ts\":%ld,"
-                                   "\"time_str\":\"%s\","
-                                   "\"xplacement\":%lf,"
-                                   "\"yplacement\":%lf,"
-                                   "\"zplacement\":%lf,"
                                    "\"count\":%d,"
                                    "\"points\":[",
-                                   (long)first.id,
                                    (long)first.timestamp,
-                                   first.time_str,
-                                   first.xplacement,
-                                   first.yplacement,
-                                   first.zplacement,
                                    count);
 
-                for (int i = 0; i < count && offset < (int)sizeof(buf) - 256; ++i)
+                for (int i = 0; i < count && offset < (int)sizeof(buf) - 128; ++i)
                 {
                     VideoDistance d = ctx->process_ctx_->distance[i];
                     offset += snprintf(buf + offset, sizeof(buf) - offset,
-                                       "%s{\"id\":%ld,\"valid\":%s,\"ts\":%ld,\"time_str\":\"%s\",\"xplacement\":%lf,\"yplacement\":%lf,\"zplacement\":%lf}",
+                                       "%s{\"id\":%ld,\"px\":%.1f,\"py\":%.1f,\"x\":%.6f,\"y\":%.6f,\"z\":%.6f}",
                                        (i == 0 ? "" : ","),
                                        (long)d.id,
-                                       d.valid ? "true" : "false",
-                                       (long)d.timestamp,
-                                       d.time_str,
+                                       d.pixel_x,
+                                       d.pixel_y,
                                        d.xplacement,
                                        d.yplacement,
                                        d.zplacement);
                 }
 
-                snprintf(buf + offset, sizeof(buf) - offset, "]}");
+                offset += snprintf(buf + offset, sizeof(buf) - offset, "]}");
+                msg.payloadlen = offset;
 
-                mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
+                int pub_ret = mqtt_publish(ctx->client, DISTANCE_TOPIC, &msg);
+                if (pub_ret != 0)
+                {
+                    printf("[MQTT][DATA][ERR] publish failed ret=%d payload_len=%d count=%d\n", pub_ret, offset, count);
+                }
 
                 printf("[MQTT][DATA] count=%d first_id=%ld x=%lf y=%lf z=%lf\n",
                        count, (long)first.id, first.xplacement, first.yplacement, first.zplacement);
@@ -506,7 +507,7 @@ int video_mqtt_open(VideoMQTTContext *ctx)
 
     // 消息订阅
     mqtt_subscribe(ctx->client, CAMERA_TOPIC, QOS0, interceptor_handler);
-    mqtt_subscribe(ctx->client, ROI_TOPIC, QOS0, interceptor_handler);
+    // v7.5：测点框 ROI 已迁移到服务器端保存和筛选，边缘端不再订阅 /roi。
     g_mqtt_ctx = ctx;
 
     ctx->is_opened = 1;
@@ -542,7 +543,7 @@ int video_mqtt_set_unicamera_ctx(VideoMQTTContext *ctx, VideoNetCaptureContext *
         return -1;
     }
     ctx->unicamera_ctx_ = unicamera_ctx_;
-    return 0; // 🚀 修复无返回值警告
+    return 0; //  修复无返回值警告
 }
 
 int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *process_ctx)
@@ -552,5 +553,5 @@ int video_mqtt_set_process_ctx(VideoMQTTContext *ctx, VideoProcessContext *proce
         return -1;
     }
     ctx->process_ctx_ = process_ctx;
-    return 0; // 🚀 修复无返回值警告
+    return 0; //  修复无返回值警告
 }

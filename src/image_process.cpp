@@ -342,6 +342,8 @@ static int circle_detect_full_then_filter_by_rois(VideoProcessContext *ctx,
                                                   cv::Mat &result_image,
                                                   std::vector<DetectedMarker> &selected_markers)
 {
+    // v7.5：边缘端只负责全图检测与位姿解算，上传所有有效椭圆靶标。
+    // 测点框 ROI 的保存、恢复、筛选全部迁移到服务器端。
     selected_markers.clear();
     result_image = origin_image.clone();
 
@@ -355,91 +357,33 @@ static int circle_detect_full_then_filter_by_rois(VideoProcessContext *ctx,
     DetectorParams params = make_detector_params(ctx);
     CircleMarkerDetector detector(K, params);
 
-    // 1. 始终执行全图检测和全图位姿估计。
-    //    这样视频画面可以显示所有椭圆，检测不再受 ROI 裁剪影响。
     std::vector<DetectedMarker> all_markers = detector.detectAndEstimatePose(origin_image);
 
-    // 2. 读取前端下发的测点框。注意：这里不再自动生成 P0(full)。
-    //    如果没有测点框，selected_markers 保持为空，后续 MQTT 不会发布位置数据。
-    std::vector<MeasureROI> rois = copy_active_rois_no_default(ctx);
-
-    // 3. 先把测点框画到结果图上，便于前端视频观察。
-    cv::Mat overlay = origin_image.clone();
-    std::vector<std::pair<MeasureROI, cv::Rect>> valid_rois;
-    valid_rois.reserve(rois.size());
-    for (const auto &roi : rois)
-    {
-        cv::Rect rect = roi_to_rect(roi, origin_image.cols, origin_image.rows);
-        if (rect.width < 5 || rect.height < 5)
-        {
-            continue;
-        }
-        valid_rois.push_back(std::make_pair(roi, rect));
-        cv::rectangle(overlay, rect, cv::Scalar(255, 0, 255), 2);
-        std::string roi_text = "P" + std::to_string(roi.id);
-        cv::putText(overlay, roi_text,
-                    cv::Point(rect.x + 5, std::max(rect.y + 20, 20)),
-                    cv::FONT_HERSHEY_SIMPLEX, 0.6,
-                    cv::Scalar(255, 0, 255), 2);
-    }
-
-    // 4. 在视频画面上始终绘制全图检测到的所有椭圆。
-    cv::Mat drawn = detector.drawResults(overlay, all_markers, true);
+    cv::Mat drawn = detector.drawResults(origin_image, all_markers, true);
     if (!drawn.empty())
     {
         result_image = drawn;
     }
     else
     {
-        result_image = overlay;
+        result_image = origin_image.clone();
     }
 
-    // 5. 没有测点框时：不产生位置数据。
-    if (rois.empty())
+    for (const auto &marker : all_markers)
     {
-        return 0;
-    }
-
-    // 6. 有测点框时：只选择椭圆中心落入测点框内部的椭圆，作为 MQTT 位置数据。
-    //    每个测点框默认最多输出一个椭圆，取该框内面积最大的有效椭圆。
-    //    这样曲线中的 id 与前端测点 P{id} 一一对应，避免同一测点一帧内出现多条重复曲线。
-    for (size_t r = 0; r < valid_rois.size() && selected_markers.size() < MAX_DISTANCE_RESULTS; ++r)
-    {
-        const MeasureROI &roi = valid_rois[r].first;
-        const cv::Rect &rect = valid_rois[r].second;
-
-        int best_idx = -1;
-        double best_area = -1.0;
-        for (int i = 0; i < (int)all_markers.size(); ++i)
+        if ((int)selected_markers.size() >= MAX_DISTANCE_RESULTS)
         {
-            const DetectedMarker &marker = all_markers[i];
-            if (!marker.is_valid)
-            {
-                continue;
-            }
-            if (marker.best_pose_idx < 0 || marker.best_pose_idx >= (int)marker.poses.size())
-            {
-                continue;
-            }
-            if (!point_in_rect(marker.center, rect))
-            {
-                continue;
-            }
-
-            double area = marker_area(marker);
-            if (area > best_area)
-            {
-                best_area = area;
-                best_idx = i;
-            }
+            break;
         }
-
-        if (best_idx >= 0)
+        if (!marker.is_valid)
         {
-            DetectedMarker selected = all_markers[best_idx];
-            selected.id = roi.id;
-            selected_markers.push_back(selected);
+            continue;
         }
+        if (marker.best_pose_idx < 0 || marker.best_pose_idx >= (int)marker.poses.size())
+        {
+            continue;
+        }
+        selected_markers.push_back(marker);
     }
 
     return 0;
@@ -760,6 +704,102 @@ int mat_to_avframe_ctx(VideoProcessContext *ctx,
 
 
 
+// int process_image_frame_distance(VideoProcessContext *ctx,
+//                                     ImageFrame *frame,
+//                                     double *x,
+//                                     double *y,
+//                                     double *z,
+//                                     volatile int *count)
+// {
+//     if (!ctx || !frame || !x || !y || !z || !count)
+//     {
+//         return -1;
+//     }
+
+//     cv::Mat img;
+//     int ret = h264_frame_to_mat_ctx(ctx, frame, img);
+//     if (ret < 0 || img.empty())
+//     {
+//         static int decode_fail_log_count = 0;
+//         if ((++decode_fail_log_count % 20) == 1)
+//         {
+//             printf("[image] decode failed, fn=%d packet_size=%zu ret=%d\n",
+//                    frame->frame_number,
+//                    frame->size,
+//                    ret);
+//             fflush(stdout);
+//         }
+//         return -1;
+//     }
+
+//     cv::Mat result_image;
+//     std::vector<DetectedMarker> result_markers;
+
+//     ret = circle_detect_full_then_filter_by_rois(ctx, img, result_image, result_markers);
+//     if (ret != 0)
+//     {
+//         result_image = img;
+//         result_markers.clear();
+//     }
+
+//     *count = 0;
+//     int write_idx = 0;
+
+//     for (const auto &marker : result_markers)
+//     {
+//         if (write_idx >= MAX_DISTANCE_RESULTS)
+//         {
+//             break;
+//         }
+
+//         if (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size())
+//         {
+//             const CirclePose &pose = marker.poses[marker.best_pose_idx];
+
+//             x[write_idx] = pose.position(0);
+//             y[write_idx] = pose.position(1);
+//             z[write_idx] = pose.position(2);
+
+//             ctx->distance[write_idx].id = marker.id;
+//             ctx->distance[write_idx].pixel_x = marker.center.x;
+//             ctx->distance[write_idx].pixel_y = marker.center.y;
+//             ctx->distance[write_idx].zplacement = pose.position(2);
+//             ctx->distance[write_idx].valid = 1;
+//             snprintf(ctx->distance[write_idx].unit, sizeof(ctx->distance[write_idx].unit), "m");
+
+//             write_idx++;
+//         }
+//     }
+
+//     *count = write_idx;
+
+//     char frame_time_str[64] = {0};
+//     int64_t frame_timestamp = 0;
+
+//     if (!result_image.empty())
+//     {
+//         frame_timestamp = draw_realtime_timestamp_top_right(result_image, frame_time_str, sizeof(frame_time_str));
+//         ret = mat_to_avframe(result_image, &frame->avframe);
+//     }
+//     else
+//     {
+//         frame_timestamp = draw_realtime_timestamp_top_right(img, frame_time_str, sizeof(frame_time_str));
+//         ret = mat_to_avframe(img, &frame->avframe);
+//     }
+
+//     if (ret != 0)
+//     {
+//         std::cerr << "转换失败（错误码：" << ret << ")" << std::endl;
+//         return -1;
+//     }
+
+//     ctx->frame_timestamp = frame_timestamp;
+//     snprintf(ctx->frame_time_str, sizeof(ctx->frame_time_str), "%s", frame_time_str);
+
+//     return 0;
+// }
+
+
 int process_image_frame_distance(VideoProcessContext *ctx,
                                     ImageFrame *frame,
                                     double *x,
@@ -783,7 +823,6 @@ int process_image_frame_distance(VideoProcessContext *ctx,
                    frame->frame_number,
                    frame->size,
                    ret);
-            fflush(stdout);
         }
         return -1;
     }
@@ -791,6 +830,9 @@ int process_image_frame_distance(VideoProcessContext *ctx,
     cv::Mat result_image;
     std::vector<DetectedMarker> result_markers;
 
+    // ============================
+    // 1. 检测椭圆 + 位姿
+    // ============================
     ret = circle_detect_full_then_filter_by_rois(ctx, img, result_image, result_markers);
     if (ret != 0)
     {
@@ -798,6 +840,20 @@ int process_image_frame_distance(VideoProcessContext *ctx,
         result_markers.clear();
     }
 
+    // ============================
+    // 2. ⭐新增：按椭圆面积排序（核心修改）
+    // ============================
+    std::sort(result_markers.begin(), result_markers.end(),
+        [](const DetectedMarker &a, const DetectedMarker &b)
+        {
+            double area_a = a.major_axis * a.minor_axis;
+            double area_b = b.major_axis * b.minor_axis;
+            return area_a > area_b;   // 大的优先
+        });
+
+    // ============================
+    // 3. 写入输出（MQTT上传顺序已保证）
+    // ============================
     *count = 0;
     int write_idx = 0;
 
@@ -808,7 +864,8 @@ int process_image_frame_distance(VideoProcessContext *ctx,
             break;
         }
 
-        if (marker.best_pose_idx >= 0 && marker.best_pose_idx < (int)marker.poses.size())
+        if (marker.best_pose_idx >= 0 &&
+            marker.best_pose_idx < (int)marker.poses.size())
         {
             const CirclePose &pose = marker.poses[marker.best_pose_idx];
 
@@ -817,9 +874,13 @@ int process_image_frame_distance(VideoProcessContext *ctx,
             z[write_idx] = pose.position(2);
 
             ctx->distance[write_idx].id = marker.id;
+            ctx->distance[write_idx].pixel_x = marker.center.x;
+            ctx->distance[write_idx].pixel_y = marker.center.y;
             ctx->distance[write_idx].zplacement = pose.position(2);
             ctx->distance[write_idx].valid = 1;
-            snprintf(ctx->distance[write_idx].unit, sizeof(ctx->distance[write_idx].unit), "m");
+            snprintf(ctx->distance[write_idx].unit,
+                     sizeof(ctx->distance[write_idx].unit),
+                     "m");
 
             write_idx++;
         }
@@ -827,17 +888,24 @@ int process_image_frame_distance(VideoProcessContext *ctx,
 
     *count = write_idx;
 
+    // ============================
+    // 4. 时间戳 + 编码
+    // ============================
     char frame_time_str[64] = {0};
     int64_t frame_timestamp = 0;
 
     if (!result_image.empty())
     {
-        frame_timestamp = draw_realtime_timestamp_top_right(result_image, frame_time_str, sizeof(frame_time_str));
+        frame_timestamp = draw_realtime_timestamp_top_right(
+            result_image, frame_time_str, sizeof(frame_time_str));
+
         ret = mat_to_avframe(result_image, &frame->avframe);
     }
     else
     {
-        frame_timestamp = draw_realtime_timestamp_top_right(img, frame_time_str, sizeof(frame_time_str));
+        frame_timestamp = draw_realtime_timestamp_top_right(
+            img, frame_time_str, sizeof(frame_time_str));
+
         ret = mat_to_avframe(img, &frame->avframe);
     }
 
@@ -848,7 +916,10 @@ int process_image_frame_distance(VideoProcessContext *ctx,
     }
 
     ctx->frame_timestamp = frame_timestamp;
-    snprintf(ctx->frame_time_str, sizeof(ctx->frame_time_str), "%s", frame_time_str);
+    snprintf(ctx->frame_time_str,
+             sizeof(ctx->frame_time_str),
+             "%s",
+             frame_time_str);
 
     return 0;
 }
